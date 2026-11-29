@@ -3,9 +3,11 @@ package io.github.iweidujiang.springinsight.agent.instrumentation;
 import io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties;
 import io.github.iweidujiang.springinsight.agent.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
+import org.aopalliance.aop.Advice;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.amqp.core.Message;
+import org.springframework.amqp.rabbit.config.AbstractRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.aop.Advisor;
 import org.springframework.aop.framework.Advised;
@@ -14,10 +16,11 @@ import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.aop.support.NameMatchMethodPointcut;
 
 import java.lang.reflect.InvocationTargetException;
+import java.util.Arrays;
 import java.util.Optional;
 
 /**
- * 包装 Spring 容器中的 {@link RabbitTemplate}，为 send / convertAndSend 等生产方法打 CLIENT Span。
+ * 包装 {@link RabbitTemplate}（生产）并挂接 Listener 容器工厂 advice（消费）。
  *
  * @author 苏渡苇
  * @since 2026-11-28
@@ -83,6 +86,52 @@ public final class InsightRabbitProxies {
     }
 
     /**
+     * 是否已在 Listener 容器工厂挂上消费 advice。
+     *
+     * @param factory 容器工厂
+     * @return true 表示已安装
+     */
+    public static boolean isConsumeAdviceInstalled(AbstractRabbitListenerContainerFactory<?> factory) {
+        if (factory == null) {
+            return false;
+        }
+        Advice[] chain = factory.getAdviceChain();
+        if (chain == null) {
+            return false;
+        }
+        for (Advice advice : chain) {
+            if (advice instanceof InsightRabbitConsumeInterceptor) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 向 {@link AbstractRabbitListenerContainerFactory} 追加消费端 advice（幂等）。
+     *
+     * @param factory  容器工厂
+     * @param listener 上报
+     * @param props    配置
+     */
+    public static void installConsumeAdvice(AbstractRabbitListenerContainerFactory<?> factory,
+                                            SpanReportingListener listener,
+                                            InsightProperties props) {
+        if (factory == null || isConsumeAdviceInstalled(factory)) {
+            return;
+        }
+        InsightRabbitConsumeInterceptor interceptor = new InsightRabbitConsumeInterceptor(listener, props);
+        Advice[] existing = factory.getAdviceChain();
+        if (existing == null || existing.length == 0) {
+            factory.setAdviceChain(interceptor);
+            return;
+        }
+        Advice[] merged = Arrays.copyOf(existing, existing.length + 1);
+        merged[existing.length] = interceptor;
+        factory.setAdviceChain(merged);
+    }
+
+    /**
      * 发布方法拦截：创建 CLIENT Span，不压栈。
      */
     static final class InsightRabbitPublishInterceptor implements MethodInterceptor {
@@ -126,6 +175,56 @@ public final class InsightRabbitProxies {
                     InsightRabbitSupport.injectTraceparent(message, span, props);
                 }
             }
+        }
+
+        private static Throwable unwrap(Throwable error) {
+            if (error instanceof InvocationTargetException ite && ite.getCause() != null) {
+                return ite.getCause();
+            }
+            return error;
+        }
+    }
+
+    /**
+     * {@code @RabbitListener} 消费拦截：创建 CONSUMER Span 并压栈；可从消息头延续 Trace。
+     */
+    static final class InsightRabbitConsumeInterceptor implements MethodInterceptor {
+
+        private final SpanReportingListener listener;
+        private final InsightProperties props;
+
+        InsightRabbitConsumeInterceptor(SpanReportingListener listener, InsightProperties props) {
+            this.listener = listener;
+            this.props = props;
+        }
+
+        @Override
+        public Object invoke(MethodInvocation invocation) throws Throwable {
+            if (props == null || !props.isEnabled() || !props.isRabbitTracingEnabled()) {
+                return invocation.proceed();
+            }
+            Message message = extractMessage(invocation.getArguments());
+            Optional<TraceSpan> span = InsightRabbitSupport.beginConsume(message, props);
+            try {
+                Object result = invocation.proceed();
+                InsightRabbitSupport.endConsume(span, null, listener);
+                return result;
+            } catch (Throwable error) {
+                InsightRabbitSupport.endConsume(span, unwrap(error), listener);
+                throw error;
+            }
+        }
+
+        private static Message extractMessage(Object[] args) {
+            if (args == null) {
+                return null;
+            }
+            for (Object arg : args) {
+                if (arg instanceof Message message) {
+                    return message;
+                }
+            }
+            return null;
         }
 
         private static Throwable unwrap(Throwable error) {

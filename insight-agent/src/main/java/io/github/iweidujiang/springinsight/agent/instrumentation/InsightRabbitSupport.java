@@ -12,7 +12,7 @@ import org.springframework.util.StringUtils;
 import java.util.Optional;
 
 /**
- * RabbitMQ 生产端 CLIENT Span 辅助：exchange / routingKey、慢阈值、消息头透传（不压入 Trace 栈）。
+ * RabbitMQ 追踪辅助：生产端 CLIENT Span（不压栈）与消费端 CONSUMER Span（压栈 + 可选 traceparent 延续）。
  *
  * @author 苏渡苇
  * @since 2026-11-28
@@ -21,6 +21,7 @@ public final class InsightRabbitSupport {
 
     private static final ThreadLocal<TraceSpan> CURRENT_PUBLISH = new ThreadLocal<>();
     private static final int ROUTING_KEY_MAX = 120;
+    private static final int DEST_MAX = 120;
 
     private InsightRabbitSupport() {
     }
@@ -217,14 +218,194 @@ public final class InsightRabbitSupport {
         }
     }
 
+    /**
+     * 从入站消息解析消费目的地：优先队列名，其次 receivedExchange。
+     *
+     * @param message 入站消息
+     * @return [destination, routingKey]；缺省为空串
+     */
+    public static String[] resolveConsumeDestination(Message message) {
+        String destination = "";
+        String routingKey = "";
+        if (message == null) {
+            return new String[]{destination, routingKey};
+        }
+        MessageProperties mp = message.getMessageProperties();
+        if (mp == null) {
+            return new String[]{destination, routingKey};
+        }
+        if (StringUtils.hasText(mp.getConsumerQueue())) {
+            destination = mp.getConsumerQueue().trim();
+        } else if (StringUtils.hasText(mp.getReceivedExchange())) {
+            destination = mp.getReceivedExchange().trim();
+        }
+        if (StringUtils.hasText(mp.getReceivedRoutingKey())) {
+            routingKey = mp.getReceivedRoutingKey().trim();
+        }
+        return new String[]{destination, routingKey};
+    }
+
+    /**
+     * 从消息头读取字符串（兼容非 String 头值）。
+     *
+     * @param message 消息
+     * @param name    头名
+     * @return 头值；无则 null
+     */
+    public static String headerAsString(Message message, String name) {
+        if (message == null || !StringUtils.hasText(name)) {
+            return null;
+        }
+        MessageProperties mp = message.getMessageProperties();
+        if (mp == null) {
+            return null;
+        }
+        Object raw = mp.getHeader(name);
+        if (raw == null) {
+            return null;
+        }
+        String value = String.valueOf(raw).trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    /**
+     * 开始消费端 Span：压入 Trace 栈；开启透传时从消息头延续上游 Trace。
+     * <p>消费为入口语义，开启追踪后成功/失败均上报（不受慢阈值限制；仍走采样与错误强制规则）。</p>
+     *
+     * @param message 入站消息；可为 null
+     * @param props   配置
+     * @return CONSUMER Span；未开启时 empty
+     */
+    public static Optional<TraceSpan> beginConsume(Message message, InsightProperties props) {
+        if (props == null || !props.isEnabled() || !props.isRabbitTracingEnabled()) {
+            return Optional.empty();
+        }
+        if (TraceContext.getStackDepth() > 0) {
+            TraceContext.clear();
+        }
+
+        String remoteTraceId = null;
+        String remoteParentSpanId = null;
+        Boolean remoteSampled = null;
+        if (props.isHttpTracePropagationEnabled() && message != null) {
+            Optional<W3cTracePropagator.RemoteContext> remote = W3cTracePropagator.extract(
+                    name -> headerAsString(message, name));
+            if (remote.isPresent()) {
+                remoteTraceId = remote.get().traceId();
+                remoteParentSpanId = remote.get().parentSpanId();
+                remoteSampled = remote.get().sampled();
+            }
+        }
+
+        String[] dest = resolveConsumeDestination(message);
+        String destination = dest[0];
+        String routingKey = dest[1];
+        String operation = StringUtils.hasText(destination)
+                ? "RABBIT CONSUME " + truncate(destination, DEST_MAX)
+                : "RABBIT CONSUME";
+
+        TraceSpan span = TraceContext.startSpan(
+                operation, remoteTraceId, remoteParentSpanId, remoteSampled, props.getSampleRate());
+        span.setSpanKind("CONSUMER");
+        span.setComponent("RABBITMQ");
+        span.setRemoteService(StringUtils.hasText(destination) ? truncate(destination, DEST_MAX) : "rabbitmq");
+        if (StringUtils.hasText(routingKey)) {
+            span.setRemoteEndpoint(truncate(routingKey, ROUTING_KEY_MAX));
+        }
+        span.addTag("messaging.system", "rabbitmq");
+        span.addTag("messaging.operation", "process");
+        if (StringUtils.hasText(destination)) {
+            span.addTag("messaging.destination", destination);
+        }
+        if (StringUtils.hasText(routingKey)) {
+            span.addTag("messaging.rabbitmq.routing_key", routingKey);
+        }
+        if (remoteTraceId != null) {
+            span.addTag("insight.propagation", "w3c");
+        }
+        return Optional.of(span);
+    }
+
+    /**
+     * 结束消费端 Span：结束并上报，清理 Trace 栈。
+     *
+     * @param span     begin 返回的 Span；可为 empty
+     * @param error    异常；成功为 null
+     * @param listener 上报
+     */
+    public static void endConsume(Optional<TraceSpan> span,
+                                  Throwable error,
+                                  SpanReportingListener listener) {
+        try {
+            if (span == null || span.isEmpty()) {
+                return;
+            }
+            TraceSpan consumer = span.get();
+            if (error != null) {
+                if (!consumer.isFinished()) {
+                    consumer.finish("RABBIT_ERROR", error.getMessage() != null
+                            ? error.getMessage()
+                            : error.getClass().getSimpleName());
+                }
+            } else if (!consumer.isFinished()) {
+                consumer.finish();
+            }
+            report(listener, consumer);
+        } finally {
+            TraceContext.clear();
+        }
+    }
+
+    /**
+     * 执行消费回调并按需上报 CONSUMER Span。
+     *
+     * @param message  入站消息
+     * @param props    配置
+     * @param listener 上报
+     * @param action   实际消费
+     * @param <T>      返回类型
+     * @return 调用结果
+     * @throws Exception 透传
+     */
+    public static <T> T traceConsume(Message message,
+                                     InsightProperties props,
+                                     SpanReportingListener listener,
+                                     RabbitCallable<T> action) throws Exception {
+        Optional<TraceSpan> span = beginConsume(message, props);
+        try {
+            T result = action.call();
+            endConsume(span, null, listener);
+            return result;
+        } catch (Exception e) {
+            endConsume(span, e, listener);
+            throw e;
+        } catch (Throwable t) {
+            endConsume(span, t, listener);
+            if (t instanceof Error) {
+                throw (Error) t;
+            }
+            throw new Exception(t);
+        }
+    }
+
     private static void report(SpanReportingListener listener, TraceSpan span) {
         if (listener != null && span != null) {
             listener.reportSpan(TraceSpan.snapshot(span));
         }
     }
 
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        if (value.length() <= max) {
+            return value;
+        }
+        return value.substring(0, max) + "…";
+    }
+
     /**
-     * 可抛受检异常的 Rabbit 发布调用。
+     * 可抛受检异常的 Rabbit 发布 / 消费调用。
      *
      * @param <T> 返回类型
      */

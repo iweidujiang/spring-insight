@@ -4,6 +4,7 @@ import io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties
 import io.github.iweidujiang.springinsight.agent.context.TraceContext;
 import io.github.iweidujiang.springinsight.agent.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
+import org.aopalliance.intercept.MethodInvocation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,20 +13,23 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.amqp.AmqpException;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * RabbitTemplate 包装：幂等包装与生产方法打点。
+ * RabbitTemplate 包装与 Listener 消费 advice。
  *
  * @author 苏渡苇
  * @since 2026-11-28
@@ -77,5 +81,40 @@ class InsightRabbitProxiesTest {
         assertTrue("RABBITMQ".equals(span.getComponent()));
         assertTrue("RABBIT_ERROR".equals(span.getErrorCode()));
         assertTrue("orders".equals(span.getRemoteService()));
+    }
+
+    @Test
+    void installConsumeAdvice_isIdempotent() {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        InsightRabbitProxies.installConsumeAdvice(factory, listener, properties);
+        assertTrue(InsightRabbitProxies.isConsumeAdviceInstalled(factory));
+        int len = factory.getAdviceChain().length;
+        InsightRabbitProxies.installConsumeAdvice(factory, listener, properties);
+        assertEquals(len, factory.getAdviceChain().length);
+    }
+
+    @Test
+    void consumeAdvice_reportsConsumerSpan() throws Throwable {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        InsightRabbitProxies.installConsumeAdvice(factory, listener, properties);
+        InsightRabbitProxies.InsightRabbitConsumeInterceptor advice =
+                (InsightRabbitProxies.InsightRabbitConsumeInterceptor) factory.getAdviceChain()[0];
+
+        MessageProperties mp = new MessageProperties();
+        mp.setConsumerQueue("orders.q");
+        Message message = new Message("payload".getBytes(), mp);
+        MethodInvocation invocation = mock(MethodInvocation.class);
+        when(invocation.getArguments()).thenReturn(new Object[]{null, message});
+        when(invocation.proceed()).thenReturn(null);
+
+        advice.invoke(invocation);
+
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        TraceSpan span = captor.getValue();
+        assertEquals("CONSUMER", span.getSpanKind());
+        assertEquals("RABBITMQ", span.getComponent());
+        assertEquals("orders.q", span.getRemoteService());
+        assertEquals(0, TraceContext.getStackDepth());
     }
 }

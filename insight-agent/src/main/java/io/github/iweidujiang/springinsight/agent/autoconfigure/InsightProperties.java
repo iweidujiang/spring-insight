@@ -129,17 +129,18 @@ public class InsightProperties {
     private long redisSlowThresholdMs = 500L;
 
     /**
-     * 是否启用 RabbitMQ 生产端 CLIENT Span（包装 {@code RabbitTemplate}；默认关）。
+     * 是否启用 RabbitMQ 生产 / 消费追踪（默认关）。
      * <p>
-     * 错误始终上报；成功仅当耗时 ≥ {@link #rabbitSlowThresholdMs}（阈值为 0 时成功也全报）。
-     * 开启且 {@link #httpTracePropagationEnabled} 为 true 时，向消息头写入 {@code traceparent}。
+     * 生产：包装 {@code RabbitTemplate} 打 CLIENT Span；错误始终上报；成功仅当耗时 ≥
+     * {@link #rabbitSlowThresholdMs}（阈值为 0 时成功也全报）；开启透传时向消息头写 {@code traceparent}。
+     * 消费：挂接 Listener 容器工厂 advice 打 CONSUMER Span（压栈）；开启透传时从消息头延续 Trace。
      * </p>
      */
     private boolean rabbitTracingEnabled = false;
 
     /**
      * Rabbit 生产端慢发布阈值（毫秒）。成功且耗时低于阈值时不上报；{@code <=0} 表示成功也上报。
-     * <p>默认 0（开启追踪时成功发布也上报）；错误不受此限制。</p>
+     * <p>默认 0（开启追踪时成功发布也上报）；错误不受此限制。消费端入口不受此阈值限制。</p>
      */
     private long rabbitSlowThresholdMs = 0L;
 

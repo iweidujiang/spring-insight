@@ -98,14 +98,14 @@
     {
       "name": "spring.insight.rabbit-tracing-enabled",
       "type": "java.lang.Boolean",
-      "description": "是否启用 RabbitMQ 生产端 CLIENT Span（包装 RabbitTemplate）。默认 false。错误始终上报；成功仅当耗时 ≥ rabbit-slow-threshold-ms。开启且 http-trace-propagation-enabled 时写入消息头 traceparent。",
+      "description": "是否启用 RabbitMQ 生产/消费追踪。默认 false。生产端包装 RabbitTemplate；消费端挂接 @RabbitListener 容器工厂。生产错误始终上报，成功受 rabbit-slow-threshold-ms 约束；消费为入口语义始终尝试上报。开启 http-trace-propagation-enabled 时生产写消息头 traceparent、消费读取以延续同一 Trace。",
       "defaultValue": false,
       "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
     },
     {
       "name": "spring.insight.rabbit-slow-threshold-ms",
       "type": "java.lang.Long",
-      "description": "Rabbit 生产端慢发布阈值（毫秒）。成功且低于阈值不上报；≤0 表示成功也全报。默认 0。",
+      "description": "Rabbit 生产端慢发布阈值（毫秒）。成功且低于阈值不上报；≤0 表示成功也全报。默认 0。消费端不受此限制。",
       "defaultValue": 0,
       "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
     },

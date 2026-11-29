@@ -24,7 +24,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * Rabbit 生产端追踪：目的地解析、慢阈值、错误上报与 traceparent 注入。
+ * Rabbit 生产 / 消费追踪：目的地解析、慢阈值、错误上报与 traceparent 注入 / 抽取。
  *
  * @author 苏渡苇
  * @since 2026-11-28
@@ -133,5 +133,74 @@ class InsightRabbitSupportTest {
         assertNotNull(message.getMessageProperties().getHeaders().get("traceparent"));
         assertEquals("w3c", span.getTags().get("insight.propagation"));
         InsightRabbitSupport.endPublish(java.util.Optional.of(span), null, properties, listener, System.currentTimeMillis());
+    }
+
+    @Test
+    void resolveConsumeDestination_prefersQueue() {
+        MessageProperties mp = new MessageProperties();
+        mp.setConsumerQueue("orders.q");
+        mp.setReceivedExchange("orders");
+        mp.setReceivedRoutingKey("created");
+        Message message = new Message("hi".getBytes(), mp);
+        assertEquals("orders.q", InsightRabbitSupport.resolveConsumeDestination(message)[0]);
+        assertEquals("created", InsightRabbitSupport.resolveConsumeDestination(message)[1]);
+    }
+
+    @Test
+    void consume_withoutParent_createsRootConsumerSpan() throws Exception {
+        MessageProperties mp = new MessageProperties();
+        mp.setConsumerQueue("orders.q");
+        Message message = new Message("hi".getBytes(), mp);
+        InsightRabbitSupport.traceConsume(message, properties, listener, () -> "ok");
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        TraceSpan span = captor.getValue();
+        assertEquals("CONSUMER", span.getSpanKind());
+        assertEquals("RABBITMQ", span.getComponent());
+        assertEquals("RABBIT CONSUME orders.q", span.getOperationName());
+        assertEquals("orders.q", span.getRemoteService());
+        assertEquals("process", span.getTags().get("messaging.operation"));
+        assertEquals(0, TraceContext.getStackDepth());
+    }
+
+    @Test
+    void consume_withTraceparent_continuesTrace() throws Exception {
+        MessageProperties mp = new MessageProperties();
+        mp.setConsumerQueue("orders.q");
+        mp.setHeader("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+        Message message = new Message("hi".getBytes(), mp);
+        InsightRabbitSupport.traceConsume(message, properties, listener, () -> {
+            assertEquals(1, TraceContext.getStackDepth());
+            return "ok";
+        });
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        TraceSpan span = captor.getValue();
+        assertEquals("4bf92f3577b34da6a3ce929d0e0e4736", span.getTraceId());
+        assertEquals("00f067aa0ba902b7", span.getParentSpanId());
+        assertEquals("w3c", span.getTags().get("insight.propagation"));
+    }
+
+    @Test
+    void consume_flagOff_skipsReport() throws Exception {
+        properties.setRabbitTracingEnabled(false);
+        Message message = new Message("hi".getBytes(), new MessageProperties());
+        InsightRabbitSupport.traceConsume(message, properties, listener, () -> "ok");
+        verify(listener, never()).reportSpan(any());
+    }
+
+    @Test
+    void consume_error_reportsAndClearsStack() {
+        MessageProperties mp = new MessageProperties();
+        mp.setConsumerQueue("orders.q");
+        Message message = new Message("hi".getBytes(), mp);
+        assertThrows(RuntimeException.class, () ->
+                InsightRabbitSupport.traceConsume(message, properties, listener, () -> {
+                    throw new RuntimeException("handler failed");
+                }));
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        assertEquals("RABBIT_ERROR", captor.getValue().getErrorCode());
+        assertEquals(0, TraceContext.getStackDepth());
     }
 }
