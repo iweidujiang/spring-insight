@@ -360,7 +360,7 @@ public class TraceSpanPersistenceService {
 
     /**
      * 服务间依赖边汇总（拓扑用）。
-     * <p>不含 {@code component=JDBC}/{@code REDIS}：库 / 缓存不进服务拓扑。</p>
+     * <p>不含 {@code component=JDBC}/{@code REDIS}/{@code RABBITMQ}：库 / 缓存 / 消息目的地不进服务拓扑。</p>
      *
      * @param lastHours 时间窗口；{@code <=0} 不限
      * @return 依赖边汇总
@@ -1915,7 +1915,11 @@ public class TraceSpanPersistenceService {
     }
 
     /**
-     * 不进入服务拓扑 / 热边的出站依赖（库、缓存等基础设施）。
+     * 不进入服务拓扑 / 热边的依赖（库、缓存、消息中间件目的地等基础设施）。
+     * <p>
+     * Rabbit 的交换机 / 队列名会写在 {@code remoteService}，但不是业务服务节点，
+     * 与 JDBC / Redis 一样先从服务拓扑排除；消息观测页再单独展示。
+     * </p>
      *
      * @param s Span
      * @return 是否排除
@@ -1929,7 +1933,9 @@ public class TraceSpanPersistenceService {
             return false;
         }
         String n = c.trim();
-        return "JDBC".equalsIgnoreCase(n) || "REDIS".equalsIgnoreCase(n);
+        return "JDBC".equalsIgnoreCase(n)
+                || "REDIS".equalsIgnoreCase(n)
+                || "RABBITMQ".equalsIgnoreCase(n);
     }
 
     private static boolean isJdbcSlow(TraceSpan s) {
