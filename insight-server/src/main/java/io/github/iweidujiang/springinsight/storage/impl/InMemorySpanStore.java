@@ -2,6 +2,7 @@ package io.github.iweidujiang.springinsight.storage.impl;
 
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -111,6 +112,27 @@ public class InMemorySpanStore implements SpanStore {
     public List<ServiceAggregate> aggregateSnapshot(long sinceEpoch, String service) {
         synchronized (lock) {
             return ServiceAggregateCalculator.fromSpans(spans, sinceEpoch, service);
+        }
+    }
+
+    @Override
+    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs, String service) {
+        synchronized (lock) {
+            return ServiceAggregateCalculator.fromSpans(spans, fromInclusiveMs, toExclusiveMs, service);
+        }
+    }
+
+    @Override
+    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs) {
+        synchronized (lock) {
+            return DependencyEdgeCalculator.fromSpans(spans, fromInclusiveMs, toExclusiveMs);
+        }
+    }
+
+    @Override
+    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs) {
+        synchronized (lock) {
+            return DependencyEdgeCalculator.errorSpans(spans, fromInclusiveMs, toExclusiveMs);
         }
     }
 

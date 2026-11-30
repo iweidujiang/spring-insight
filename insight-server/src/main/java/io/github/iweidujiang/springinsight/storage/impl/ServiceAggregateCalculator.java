@@ -18,12 +18,32 @@ public final class ServiceAggregateCalculator {
     }
 
     public static List<ServiceAggregate> fromSpans(List<TraceSpan> spans, long sinceEpoch, String service) {
+        return fromSpans(spans, sinceEpoch, 0L, service);
+    }
+
+    /**
+     * @param spans           Span 列表
+     * @param fromInclusiveMs 起始（含）；{@code <=0} 不限
+     * @param toExclusiveMs   结束（不含）；{@code <=0} 不限
+     * @param service         服务过滤；空则全部
+     * @return 服务聚合
+     */
+    public static List<ServiceAggregate> fromSpans(List<TraceSpan> spans, long fromInclusiveMs,
+                                                   long toExclusiveMs, String service) {
         String filter = service == null ? "" : service.trim();
+        long sinceEpoch = Math.max(0L, fromInclusiveMs);
         Map<String, List<Long>> durations = new LinkedHashMap<>();
         Map<String, Long> errors = new LinkedHashMap<>();
         if (spans != null) {
             for (TraceSpan span : spans) {
-                if (span == null || n(span.getStartTime()) < sinceEpoch) {
+                if (span == null) {
+                    continue;
+                }
+                long t = n(span.getStartTime());
+                if (t < sinceEpoch) {
+                    continue;
+                }
+                if (toExclusiveMs > 0L && t >= toExclusiveMs) {
                     continue;
                 }
                 String name = span.getServiceName() == null ? "" : span.getServiceName();

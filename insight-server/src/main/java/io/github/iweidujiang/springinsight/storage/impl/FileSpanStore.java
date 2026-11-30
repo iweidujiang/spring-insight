@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -90,6 +91,21 @@ public class FileSpanStore implements SpanStore {
     @Override
     public List<ServiceAggregate> aggregateSnapshot(long sinceEpoch, String service) {
         return memory.aggregateSnapshot(sinceEpoch, service);
+    }
+
+    @Override
+    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs, String service) {
+        return memory.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, service);
+    }
+
+    @Override
+    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs) {
+        return memory.aggregateDependencies(fromInclusiveMs, toExclusiveMs);
+    }
+
+    @Override
+    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs) {
+        return memory.snapshotErrors(fromInclusiveMs, toExclusiveMs);
     }
 
     @Override

@@ -63,6 +63,37 @@ public interface SpanStore {
     List<ServiceAggregate> aggregateSnapshot(long sinceEpoch, @Nullable String service);
 
     /**
+     * 按服务聚合半开区间 {@code [fromInclusiveMs, toExclusiveMs)} 内的 Span。
+     *
+     * @param fromInclusiveMs 起始（含）；{@code <=0} 不限
+     * @param toExclusiveMs   结束（不含）；{@code <=0} 不限
+     * @param service         服务名；空则全部
+     * @return 按服务名排序的聚合行
+     */
+    default List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs,
+                                                     @Nullable String service) {
+        return aggregateSnapshot(Math.max(0L, fromInclusiveMs), service);
+    }
+
+    /**
+     * 依赖边聚合（含库 / 缓存 / 消息目的地；由上层过滤）。不返回原始 Span。
+     *
+     * @param fromInclusiveMs 起始（含）；{@code <=0} 不限
+     * @param toExclusiveMs   结束（不含）；{@code <=0} 不限
+     * @return 边聚合行
+     */
+    List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs);
+
+    /**
+     * 仅错误 Span 快照（供错误拆解，避免全表 payload 加载）。
+     *
+     * @param fromInclusiveMs 起始（含）；{@code <=0} 不限
+     * @param toExclusiveMs   结束（不含）；{@code <=0} 不限
+     * @return 错误 Span 列表
+     */
+    List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs);
+
+    /**
      * 按 Trace 聚合后分页。排序取值 {@code time_desc}、{@code time_asc}、{@code duration_desc}、{@code duration_asc}。
      *
      * @param sinceEpoch    开始时间下界（毫秒，含）；{@code <=0} 表示不限

@@ -6,6 +6,7 @@ import io.github.iweidujiang.springinsight.storage.SnapshotQueryTooLargeExceptio
 import io.github.iweidujiang.springinsight.storage.QueryWindow;
 import io.github.iweidujiang.springinsight.storage.SqlFingerprintNormalizer;
 import io.github.iweidujiang.springinsight.storage.impl.TraceSummaryCalculator;
+import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -391,68 +392,31 @@ public class TraceSpanPersistenceService {
      * @return 依赖边汇总（含 last_seen）
      */
     public List<Map<String, Object>> getServiceDependenciesBetween(long fromInclusiveMs, long toExclusiveMs) {
-        record Key(String src, String tgt) {}
-        // [callCount, durationSum, lastStartMs]
-        Map<Key, long[]> agg = new HashMap<>();
-        Map<Key, String> messagingOp = new HashMap<>();
-        Set<Key> messagingKeys = new HashSet<>();
-        for (TraceSpan s : heavySnapshot()) {
-            if (s == null) {
-                continue;
-            }
-            long t = n(s.getStartTime());
-            if (fromInclusiveMs > 0L && t < fromInclusiveMs) {
-                continue;
-            }
-            if (toExclusiveMs > 0L && t >= toExclusiveMs) {
-                continue;
-            }
-            if (isTopologyExcludedRemote(s)) {
-                continue;
-            }
-            String remote = s.getRemoteService();
-            if (remote == null || remote.isBlank()) {
-                continue;
-            }
-            String src = s.getServiceName() != null ? s.getServiceName() : "";
-            Key k = new Key(src, remote);
-            long[] a = agg.computeIfAbsent(k, x -> new long[]{0L, 0L, 0L});
-            a[0]++;
-            a[1] += n(s.getDurationMs());
-            if (t > a[2]) {
-                a[2] = t;
-            }
-            if (isMessagingComponent(s)) {
-                messagingKeys.add(k);
-                String op = tagValue(s, "messaging.operation");
-                if (op != null && !op.isBlank()) {
-                    messagingOp.putIfAbsent(k, op.trim());
-                }
-            }
-        }
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Map.Entry<Key, long[]> e : agg.entrySet()) {
-            long cnt = e.getValue()[0];
-            if (cnt <= 0) {
+        for (DependencyEdgeAggregate edge : spanStore.aggregateDependencies(fromInclusiveMs, toExclusiveMs)) {
+            if (edge == null || edge.callCount() <= 0) {
+                continue;
+            }
+            if (isTopologyExcludedComponent(edge.component())) {
                 continue;
             }
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("source_service", e.getKey().src());
-            row.put("target_service", e.getKey().tgt());
-            row.put("call_count", cnt);
-            row.put("avg_duration", (double) e.getValue()[1] / (double) cnt);
-            long lastMs = e.getValue()[2];
+            row.put("source_service", edge.sourceService() != null ? edge.sourceService() : "");
+            row.put("target_service", edge.targetService() != null ? edge.targetService() : "");
+            row.put("call_count", edge.callCount());
+            row.put("avg_duration", edge.durationSumMs() / (double) edge.callCount());
+            long lastMs = edge.lastStartMs();
             if (lastMs > 0L) {
                 row.put("last_seen", Instant.ofEpochMilli(lastMs).truncatedTo(ChronoUnit.SECONDS).toString());
                 row.put("last_seen_epoch_ms", lastMs);
             }
-            if (messagingKeys.contains(e.getKey())) {
+            if (isMessagingComponentName(edge.component())) {
                 row.put("edge_kind", "messaging");
                 row.put("target_node_kind", "messaging");
                 row.put("component", "RABBITMQ");
-                String op = messagingOp.get(e.getKey());
+                String op = edge.messagingOperation();
                 if (op != null && !op.isBlank()) {
-                    row.put("messaging_operation", op);
+                    row.put("messaging_operation", op.trim());
                 }
             }
             out.add(row);
@@ -1148,7 +1112,7 @@ public class TraceSpanPersistenceService {
      */
     public List<Map<String, Object>> findHighErrorServices(QueryWindow window) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
-        return findHighErrorServicesSince(w.fromInclusiveMs());
+        return findHighErrorServicesBetween(w.fromInclusiveMs(), w.toExclusiveMs());
     }
 
     /**
@@ -1158,9 +1122,20 @@ public class TraceSpanPersistenceService {
      * @return 窗口内 {@code error_calls > 0} 的服务（含 total_calls / error_rate）
      */
     public List<Map<String, Object>> findHighErrorServicesSince(long sinceEpochMs) {
+        return findHighErrorServicesBetween(sinceEpochMs, 0L);
+    }
+
+    /**
+     * 半开区间内高错误服务。
+     *
+     * @param fromInclusiveMs 起始（含）
+     * @param toExclusiveMs   结束（不含）
+     * @return 有错误的服务行
+     */
+    public List<Map<String, Object>> findHighErrorServicesBetween(long fromInclusiveMs, long toExclusiveMs) {
         if (isOverSnapshotBudget()) {
             List<Map<String, Object>> out = new ArrayList<>();
-            for (ServiceAggregate a : spanStore.aggregateSnapshot(sinceEpochMs, null)) {
+            for (ServiceAggregate a : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null)) {
                 if (a.errorCount() <= 0L || a.spanCount() <= 0L) {
                     continue;
                 }
@@ -1178,7 +1153,11 @@ public class TraceSpanPersistenceService {
         }
         Map<String, long[]> agg = new HashMap<>();
         for (TraceSpan s : spanStore.snapshot()) {
-            if (n(s.getStartTime()) < sinceEpochMs) {
+            long t = n(s.getStartTime());
+            if (fromInclusiveMs > 0L && t < fromInclusiveMs) {
+                continue;
+            }
+            if (toExclusiveMs > 0L && t >= toExclusiveMs) {
                 continue;
             }
             String name = s.getServiceName();
@@ -1223,20 +1202,21 @@ public class TraceSpanPersistenceService {
         Map<String, Map<String, Long>> statusByService = new HashMap<>();
         Map<String, Map<String, Long>> exceptionByService = new HashMap<>();
 
-        for (TraceSpan s : heavySnapshot()) {
+        // 总量走服务聚合；分类仅扫错误 Span
+        for (ServiceAggregate a : spanStore.aggregateSnapshot(sinceTime, 0L, null)) {
+            if (a == null || a.serviceName() == null || a.serviceName().isBlank()) {
+                continue;
+            }
+            agg.put(a.serviceName(), new long[]{a.spanCount(), a.errorCount()});
+        }
+        for (TraceSpan s : spanStore.snapshotErrors(sinceTime, 0L)) {
             if (s == null || n(s.getStartTime()) < sinceTime) {
                 continue;
             }
             String name = s.getServiceName();
-            if (name == null || name.isBlank()) {
+            if (name == null || name.isBlank() || !isError(s)) {
                 continue;
             }
-            long[] a = agg.computeIfAbsent(name, x -> new long[]{0L, 0L});
-            a[0]++;
-            if (!isError(s)) {
-                continue;
-            }
-            a[1]++;
             ErrorSpanClassifier.Classification c = ErrorSpanClassifier.classify(s);
             if ("status".equals(c.kind())) {
                 statusByService
@@ -1318,7 +1298,8 @@ public class TraceSpanPersistenceService {
         Map<String, Map<String, Object>> otherBuckets = new HashMap<>();
         long totalErrorSpans = 0L;
 
-        for (TraceSpan s : heavySnapshot()) {
+        // 仅加载错误 Span，避免超预算时全表 payload 扫描
+        for (TraceSpan s : spanStore.snapshotErrors(w.fromInclusiveMs(), w.toExclusiveMs())) {
             if (s == null || !w.contains(n(s.getStartTime())) || !isError(s)) {
                 continue;
             }
@@ -1424,7 +1405,47 @@ public class TraceSpanPersistenceService {
      */
     public List<Map<String, Object>> getServiceLatencySummaries(QueryWindow window, int limit) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
-        return getServiceLatencySummariesSince(w.fromInclusiveMs(), limit);
+        return getServiceLatencySummariesBetween(w.fromInclusiveMs(), w.toExclusiveMs(), limit);
+    }
+
+    /**
+     * 半开区间内服务延迟摘要。
+     *
+     * @param fromInclusiveMs 起始（含）
+     * @param toExclusiveMs   结束（不含）
+     * @param limit           上限
+     * @return 延迟摘要
+     */
+    public List<Map<String, Object>> getServiceLatencySummariesBetween(
+            long fromInclusiveMs, long toExclusiveMs, int limit) {
+        if (isOverSnapshotBudget() || toExclusiveMs > 0L) {
+            int max = Math.max(1, limit);
+            List<Map<String, Object>> fromAgg = new ArrayList<>();
+            for (ServiceAggregate a : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null)) {
+                if (a.spanCount() <= 0L) {
+                    continue;
+                }
+                double errRate = Math.round((a.errorCount() * 10000.0 / a.spanCount())) / 100.0;
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("service_name", a.serviceName());
+                row.put("span_count", a.spanCount());
+                row.put("error_count", a.errorCount());
+                row.put("error_rate", errRate);
+                row.put("avg_ms", a.avgDuration());
+                row.put("p50_ms", a.p50Duration());
+                row.put("p95_ms", a.p95Duration());
+                row.put("max_ms", a.maxDuration());
+                fromAgg.add(row);
+            }
+            fromAgg.sort((a, b) -> Long.compare(
+                    ((Number) b.get("p95_ms")).longValue(),
+                    ((Number) a.get("p95_ms")).longValue()));
+            if (fromAgg.size() > max) {
+                return new ArrayList<>(fromAgg.subList(0, max));
+            }
+            return fromAgg;
+        }
+        return getServiceLatencySummariesSince(fromInclusiveMs, limit);
     }
 
     /**
@@ -1539,6 +1560,9 @@ public class TraceSpanPersistenceService {
      */
     public Map<String, Object> summarizeWindow(long fromInclusiveMs, long toExclusiveMs, int topN) {
         int max = Math.max(1, Math.min(topN, 20));
+        if (isOverSnapshotBudget()) {
+            return summarizeWindowAggregated(fromInclusiveMs, toExclusiveMs, max);
+        }
         long spanCount = 0L;
         long errorSpanCount = 0L;
 
@@ -1549,7 +1573,7 @@ public class TraceSpanPersistenceService {
         // traceId -> max duration among spans in window（取慢样本）
         Map<String, Long> slowTraceMax = new HashMap<>();
 
-        for (TraceSpan s : heavySnapshot()) {
+        for (TraceSpan s : spanStore.snapshot()) {
             if (s == null) {
                 continue;
             }
@@ -1685,6 +1709,91 @@ public class TraceSpanPersistenceService {
         body.put("hotEdges", hotEdges);
         body.put("sampleErrorTraceIds", sampleErrorTraceIds);
         body.put("sampleSlowTraceIds", sampleSlowTraceIds);
+        return body;
+    }
+
+    /**
+     * 超预算时的时段汇总：服务 KPI / 热边走存储聚合，样例 Trace 置空。
+     *
+     * @param fromInclusiveMs 起始（含）
+     * @param toExclusiveMs   结束（不含）
+     * @param max             Top N
+     * @return 与 {@link #summarizeWindow} 同结构
+     */
+    private Map<String, Object> summarizeWindowAggregated(long fromInclusiveMs, long toExclusiveMs, int max) {
+        long spanCount = 0L;
+        long errorSpanCount = 0L;
+        List<Map<String, Object>> errorServices = new ArrayList<>();
+        List<Map<String, Object>> slowServices = new ArrayList<>();
+        for (ServiceAggregate a : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null)) {
+            if (a == null) {
+                continue;
+            }
+            spanCount += a.spanCount();
+            errorSpanCount += a.errorCount();
+            if (a.errorCount() > 0 && a.serviceName() != null && !a.serviceName().isBlank()) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("serviceName", a.serviceName());
+                row.put("totalSpans", a.spanCount());
+                row.put("errorSpans", a.errorCount());
+                row.put("errorRate", a.spanCount() <= 0
+                        ? 0.0
+                        : Math.round((a.errorCount() * 10000.0 / a.spanCount())) / 100.0);
+                errorServices.add(row);
+            }
+            if (a.serviceName() != null && !a.serviceName().isBlank() && a.spanCount() > 0) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("serviceName", a.serviceName());
+                row.put("spanCount", a.spanCount());
+                row.put("avgMs", a.avgDuration());
+                row.put("p95Ms", a.p95Duration());
+                slowServices.add(row);
+            }
+        }
+        errorServices.sort((a, b) -> Long.compare(
+                ((Number) b.get("errorSpans")).longValue(),
+                ((Number) a.get("errorSpans")).longValue()));
+        if (errorServices.size() > max) {
+            errorServices = new ArrayList<>(errorServices.subList(0, max));
+        }
+        slowServices.sort((a, b) -> Long.compare(
+                ((Number) b.get("p95Ms")).longValue(),
+                ((Number) a.get("p95Ms")).longValue()));
+        if (slowServices.size() > max) {
+            slowServices = new ArrayList<>(slowServices.subList(0, max));
+        }
+
+        List<Map<String, Object>> hotEdges = new ArrayList<>();
+        for (DependencyEdgeAggregate edge : spanStore.aggregateDependencies(fromInclusiveMs, toExclusiveMs)) {
+            if (edge == null || edge.callCount() <= 0) {
+                continue;
+            }
+            if (isTopologyExcludedComponent(edge.component()) || isMessagingComponentName(edge.component())) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("sourceService", edge.sourceService() != null ? edge.sourceService() : "");
+            row.put("targetService", edge.targetService() != null ? edge.targetService() : "");
+            row.put("callCount", edge.callCount());
+            row.put("avgDurationMs", Math.round((edge.durationSumMs() / (double) edge.callCount()) * 100.0) / 100.0);
+            hotEdges.add(row);
+        }
+        hotEdges.sort((a, b) -> Long.compare(
+                ((Number) b.get("callCount")).longValue(),
+                ((Number) a.get("callCount")).longValue()));
+        if (hotEdges.size() > max) {
+            hotEdges = new ArrayList<>(hotEdges.subList(0, max));
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("spanCount", spanCount);
+        body.put("errorSpanCount", errorSpanCount);
+        body.put("errorServices", errorServices);
+        body.put("slowServices", slowServices);
+        body.put("hotEdges", hotEdges);
+        body.put("sampleErrorTraceIds", List.of());
+        body.put("sampleSlowTraceIds", List.of());
+        body.put("aggregated", true);
         return body;
     }
 
@@ -2138,14 +2247,20 @@ public class TraceSpanPersistenceService {
      * @return 是否排除
      */
     static boolean isTopologyExcludedRemote(TraceSpan s) {
-        if (s == null) {
+        return s != null && isTopologyExcludedComponent(s.getComponent());
+    }
+
+    /**
+     * 拓扑是否应排除该组件对应的远端边（库 / 缓存进专用页）。
+     *
+     * @param component 组件名
+     * @return true 表示排除
+     */
+    static boolean isTopologyExcludedComponent(String component) {
+        if (component == null || component.isBlank()) {
             return false;
         }
-        String c = s.getComponent();
-        if (c == null || c.isBlank()) {
-            return false;
-        }
-        String n = c.trim();
+        String n = component.trim();
         return "JDBC".equalsIgnoreCase(n) || "REDIS".equalsIgnoreCase(n);
     }
 
@@ -2156,11 +2271,15 @@ public class TraceSpanPersistenceService {
      * @return true 表示消息生产 / 消费
      */
     static boolean isMessagingComponent(TraceSpan s) {
-        if (s == null) {
-            return false;
-        }
-        String c = s.getComponent();
-        return c != null && "RABBITMQ".equalsIgnoreCase(c.trim());
+        return s != null && isMessagingComponentName(s.getComponent());
+    }
+
+    /**
+     * @param component 组件名
+     * @return true 表示 Rabbit 等消息组件
+     */
+    static boolean isMessagingComponentName(String component) {
+        return component != null && "RABBITMQ".equalsIgnoreCase(component.trim());
     }
 
     private static boolean isJdbcSlow(TraceSpan s) {

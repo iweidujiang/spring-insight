@@ -161,7 +161,7 @@ export function queryTooLargeMessage(detail?: {
   const stored = detail?.storedSpans
   const max = detail?.snapshotQueryMaxSpans
   if (stored != null && max != null && max > 0) {
-    return `已存 ${stored} 条 Span，超过全量查询上限 ${max}。拓扑等重查询已暂停；请缩短时间范围、在设置页清理存储，或提高查询上限。延迟与服务统计仍尽量可用。`
+    return `已存 ${stored} 条 Span，超过全量查询上限 ${max}。部分需全量扫描的查询已暂停；拓扑依赖、错误拆解、时段汇总与延迟统计仍尽量走聚合。请缩短时间范围、在设置页清理存储，或提高查询上限。`
   }
-  return '当前数据量过大，部分全量查询已暂停。请缩短时间范围或在设置页清理存储后再试。'
+  return '当前数据量过大，部分全量查询已暂停；拓扑 / 错误拆解 / 时段汇总仍尽量可用。请缩短时间范围或在设置页清理存储后再试。'
 }

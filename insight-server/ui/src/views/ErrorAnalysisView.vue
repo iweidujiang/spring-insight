@@ -39,6 +39,7 @@
       </SiFilterBar>
     </SiPageHeader>
 
+    <SiAlert v-if="queryBudgetHint" tone="warning" class="si-err__alert">{{ queryBudgetHint }}</SiAlert>
     <SiAlert v-if="loadError" tone="danger" class="si-err__alert">{{ loadError }}</SiAlert>
 
     <SiLoading v-if="loading" text="正在加载错误分析数据…" />
@@ -221,7 +222,12 @@ import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import { MagicStick, Download, Clock, CircleCheckFilled, Lightning, List, Refresh, QuestionFilled, DataLine, Connection, Aim } from '@element-plus/icons-vue'
-import { ApiService, type AiExplainResult } from '../services/ApiService'
+import {
+  ApiService,
+  isQueryTooLargeError,
+  queryTooLargeDetail,
+  type AiExplainResult
+} from '../services/ApiService'
 import AiExplainPanel from '../components/AiExplainPanel.vue'
 import SiAlert from '../components/SiAlert.vue'
 import SiDataTable from '../components/SiDataTable.vue'
@@ -231,7 +237,7 @@ import SiPageHeader from '../components/SiPageHeader.vue'
 import SiStatusBadge from '../components/SiStatusBadge.vue'
 import type { SiColumn } from '../components/siTable'
 import { useChartTheme } from '../composables/useChartTheme'
-import { formatHoursLabel, loadFailedMessage } from '../utils/timeRange'
+import { formatHoursLabel, loadFailedMessage, queryTooLargeMessage } from '../utils/timeRange'
 import {
   mergeQuery,
   persistWindow,
@@ -245,6 +251,7 @@ const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
 const loadError = ref('')
+const queryBudgetHint = ref('')
 const explaining = ref(false)
 const explainResult = ref<AiExplainResult | null>(null)
 const aiReady = ref(false)
@@ -545,7 +552,12 @@ const exportCsv = async () => {
     )
   } catch (error) {
     console.error('导出错误分析 CSV 失败:', error)
-    loadError.value = '导出 CSV 失败'
+    if (isQueryTooLargeError(error)) {
+      queryBudgetHint.value = queryTooLargeMessage(queryTooLargeDetail(error))
+      loadError.value = ''
+    } else {
+      loadError.value = '导出 CSV 失败'
+    }
   } finally {
     exporting.value = false
   }
@@ -564,6 +576,18 @@ const loadData = async () => {
   try {
     loading.value = true
     loadError.value = ''
+    queryBudgetHint.value = ''
+    try {
+      const capacity = await ApiService.getStorageCapacity()
+      if (capacity?.queryOverBudget) {
+        queryBudgetHint.value = queryTooLargeMessage({
+          storedSpans: capacity.storedSpans,
+          snapshotQueryMaxSpans: capacity.snapshotQueryMaxSpans
+        })
+      }
+    } catch {
+      // 容量探测失败不阻断主数据
+    }
     const breakdown = await ApiService.getErrorBreakdown(observationWindow.value)
     errorAnalysis.value = breakdown.byService
     byStatusCode.value = breakdown.byStatusCode
@@ -572,7 +596,12 @@ const loadData = async () => {
     totalErrorSpans.value = breakdown.totalErrorSpans
   } catch (error) {
     console.error('加载错误分析数据失败:', error)
-    loadError.value = loadFailedMessage('错误分析')
+    if (isQueryTooLargeError(error)) {
+      queryBudgetHint.value = queryTooLargeMessage(queryTooLargeDetail(error))
+      loadError.value = ''
+    } else {
+      loadError.value = loadFailedMessage('错误分析')
+    }
   } finally {
     loading.value = false
     await ensureCharts()

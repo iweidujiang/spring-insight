@@ -3,6 +3,7 @@ package io.github.iweidujiang.springinsight.storage.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -76,18 +77,34 @@ public class SqliteSpanStore implements SpanStore {
                       payload TEXT NOT NULL,
                       error INTEGER NOT NULL DEFAULT 0,
                       component TEXT,
-                      duration_ms INTEGER NOT NULL DEFAULT 0
+                      duration_ms INTEGER NOT NULL DEFAULT 0,
+                      remote_service TEXT,
+                      messaging_operation TEXT
                     )
                     """);
             addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN error INTEGER NOT NULL DEFAULT 0");
             addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN component TEXT");
             addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN remote_service TEXT");
+            addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN messaging_operation TEXT");
             st.execute("CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans(trace_id)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_spans_start ON spans(start_time)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_spans_service ON spans(service_name)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_span_start_service ON spans(start_time, service_name)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_span_start_error ON spans(start_time, error)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_span_start_component ON spans(start_time, component)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_span_remote ON spans(remote_service)");
+            // 旧行补齐远端列，便于聚合下推覆盖历史数据
+            try {
+                st.execute("""
+                        UPDATE spans
+                        SET remote_service = json_extract(payload, '$.remoteService')
+                        WHERE (remote_service IS NULL OR remote_service = '')
+                          AND json_extract(payload, '$.remoteService') IS NOT NULL
+                        """);
+            } catch (SQLException e) {
+                log.debug("[存储] sqlite 回填 remote_service 跳过: {}", e.getMessage());
+            }
         }
     }
 
@@ -120,8 +137,9 @@ public class SqliteSpanStore implements SpanStore {
             try {
                 connection.setAutoCommit(false);
                 String sql = """
-                        INSERT INTO spans(trace_id, span_id, service_name, start_time, payload, error, component, duration_ms)
-                        VALUES (?,?,?,?,?,?,?,?)
+                        INSERT INTO spans(trace_id, span_id, service_name, start_time, payload, error, component,
+                                          duration_ms, remote_service, messaging_operation)
+                        VALUES (?,?,?,?,?,?,?,?,?,?)
                         """;
                 try (PreparedStatement ps = connection.prepareStatement(sql)) {
                     for (TraceSpan span : spans) {
@@ -137,6 +155,9 @@ public class SqliteSpanStore implements SpanStore {
                         ps.setInt(6, ServiceAggregateCalculator.isError(copy) ? 1 : 0);
                         ps.setString(7, copy.getComponent());
                         ps.setLong(8, ServiceAggregateCalculator.durationOf(copy));
+                        ps.setString(9, blankToNull(copy.getRemoteService()));
+                        String msgOp = DependencyEdgeCalculator.messagingOperation(copy);
+                        ps.setString(10, msgOp.isEmpty() ? null : msgOp);
                         ps.addBatch();
                         added++;
                     }
@@ -259,7 +280,14 @@ public class SqliteSpanStore implements SpanStore {
 
     @Override
     public List<ServiceAggregate> aggregateSnapshot(long sinceEpoch, String service) {
+        return aggregateSnapshot(Math.max(0L, sinceEpoch), 0L, service);
+    }
+
+    @Override
+    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs, String service) {
         String filter = service == null ? "" : service.trim();
+        long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
         synchronized (lock) {
             Map<String, long[]> stats = new LinkedHashMap<>();
             String summarySql = """
@@ -270,13 +298,17 @@ public class SqliteSpanStore implements SpanStore {
                            COALESCE(MAX(duration_ms), 0)
                     FROM spans
                     WHERE start_time >= ?
-                    """ + (filter.isEmpty() ? "" : " AND service_name = ? ") + """
+                    """ + upperBound + (filter.isEmpty() ? "" : " AND service_name = ? ") + """
                     GROUP BY COALESCE(service_name, '')
                     """;
             try (PreparedStatement ps = connection.prepareStatement(summarySql)) {
-                ps.setLong(1, Math.max(0L, sinceEpoch));
+                int idx = 1;
+                ps.setLong(idx++, sinceEpoch);
+                if (toExclusiveMs > 0L) {
+                    ps.setLong(idx++, toExclusiveMs);
+                }
                 if (!filter.isEmpty()) {
-                    ps.setString(2, filter);
+                    ps.setString(idx, filter);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -297,13 +329,17 @@ public class SqliteSpanStore implements SpanStore {
                     SELECT COALESCE(service_name, ''), duration_ms
                     FROM spans
                     WHERE start_time >= ?
-                    """ + (filter.isEmpty() ? "" : " AND service_name = ? ") + """
+                    """ + upperBound + (filter.isEmpty() ? "" : " AND service_name = ? ") + """
                     ORDER BY 1, duration_ms
                     """;
             try (PreparedStatement ps = connection.prepareStatement(durationSql)) {
-                ps.setLong(1, Math.max(0L, sinceEpoch));
+                int idx = 1;
+                ps.setLong(idx++, sinceEpoch);
+                if (toExclusiveMs > 0L) {
+                    ps.setLong(idx++, toExclusiveMs);
+                }
                 if (!filter.isEmpty()) {
-                    ps.setString(2, filter);
+                    ps.setString(idx, filter);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -331,6 +367,85 @@ public class SqliteSpanStore implements SpanStore {
             }
             rows.sort(java.util.Comparator.comparing(ServiceAggregate::serviceName));
             return rows;
+        }
+    }
+
+    @Override
+    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs) {
+        long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        synchronized (lock) {
+            String sql = """
+                    SELECT COALESCE(service_name, ''),
+                           COALESCE(remote_service, ''),
+                           COUNT(*),
+                           COALESCE(SUM(duration_ms), 0),
+                           COALESCE(MAX(start_time), 0),
+                           MAX(component),
+                           MAX(messaging_operation)
+                    FROM spans
+                    WHERE remote_service IS NOT NULL AND remote_service != ''
+                      AND start_time >= ?
+                    """ + upperBound + """
+                    GROUP BY COALESCE(service_name, ''), COALESCE(remote_service, '')
+                    """;
+            List<DependencyEdgeAggregate> out = new ArrayList<>();
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                int idx = 1;
+                ps.setLong(idx++, sinceEpoch);
+                if (toExclusiveMs > 0L) {
+                    ps.setLong(idx, toExclusiveMs);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        long cnt = rs.getLong(3);
+                        if (cnt <= 0) {
+                            continue;
+                        }
+                        out.add(new DependencyEdgeAggregate(
+                                rs.getString(1),
+                                rs.getString(2),
+                                cnt,
+                                rs.getLong(4),
+                                rs.getLong(5),
+                                rs.getString(6),
+                                rs.getString(7)));
+                    }
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 依赖边聚合失败: " + e.getMessage(), e);
+            }
+            return out;
+        }
+    }
+
+    @Override
+    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs) {
+        long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        synchronized (lock) {
+            String sql = """
+                    SELECT payload FROM spans
+                    WHERE error != 0 AND start_time >= ?
+                    """ + upperBound + """
+                    ORDER BY start_time ASC, id ASC
+                    """;
+            List<TraceSpan> out = new ArrayList<>();
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                int idx = 1;
+                ps.setLong(idx++, sinceEpoch);
+                if (toExclusiveMs > 0L) {
+                    ps.setLong(idx, toExclusiveMs);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        out.add(readPayload(rs.getString(1)));
+                    }
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException("SQLite 错误 Span 快照失败: " + e.getMessage(), e);
+            }
+            return out;
         }
     }
 
@@ -595,6 +710,14 @@ public class SqliteSpanStore implements SpanStore {
             return 0L;
         }
         return Instant.now().minus(lastHours, ChronoUnit.HOURS).toEpochMilli();
+    }
+
+    private static String blankToNull(String v) {
+        if (v == null) {
+            return null;
+        }
+        String t = v.trim();
+        return t.isEmpty() ? null : t;
     }
 
     private static long n(Long v) {
