@@ -9,7 +9,8 @@ spring:
     server:
       version: @server.version@
       storage:
-        # memory（默认，重启清空）| file（JSON 落盘）| sqlite（DB 落盘，需显式开启）
+        # memory（jar 默认，重启清空）| file（JSON 落盘，旧方案）| sqlite（推荐持久化）
+        # Docker Compose 默认 sqlite；换模式不会自动迁移数据
         mode: memory
         max-spans: 50000
         file-path: ./data/spans.json

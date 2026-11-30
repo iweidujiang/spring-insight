@@ -40,27 +40,32 @@ Spring Insight 更轻：
 
 ```bash
 docker run --rm -p 9966:9966 \
-  -e SPRING_INSIGHT_SERVER_STORAGE_MODE=file \
-  -e SPRING_INSIGHT_SERVER_STORAGE_FILE_PATH=/data/spans.json \
+  -e SPRING_INSIGHT_SERVER_STORAGE_MODE=sqlite \
+  -e SPRING_INSIGHT_SERVER_STORAGE_SQLITE_PATH=/data/insight.db \
   -v spring-insight-data:/data \
   ghcr.io/iweidujiang/spring-insight-server:2.1.1
 ```
 
-或在仓库根目录：`docker compose up -d`（默认镜像与上表版本一致）。
+或在仓库根目录：`docker compose up -d`（默认镜像与上表版本一致；持久化默认 **sqlite**）。
 
 **可执行 jar**
 
 从 [Releases](https://github.com/iweidujiang/spring-insight/releases) 下载 `insight-server-2.1.1.jar`（需 JDK 17+）：
 
 ```bash
-java -jar insight-server-2.1.1.jar
+java -jar insight-server-2.1.1.jar \
+  --spring.insight.server.storage.mode=sqlite \
+  --spring.insight.server.storage.sqlite.path=./data/insight.db
 ```
+
+不设 `storage.mode` 时 jar 默认为内存（重启清空），适合临时试用。
 
 浏览器打开 <http://localhost:9966/>。
 
-- 官方 `compose.yaml` 默认**不**开控制台登录
+- 官方 `compose.yaml` 默认**不**开控制台登录；持久化推荐 **sqlite**（可用 `INSIGHT_STORAGE_MODE=file` 继续用旧 JSON 落盘）
 - 本地开发用 `compose.dev.yaml` 时默认 `admin` / `1`（可用 `.env` 改密码或关闭鉴权）
 - 告警、AI、SLO 等在控制台 **设置** 页配置
+- **换存储模式不会自动迁移数据**（`spans.json` 与 `insight.db` 互不相通）；关于页 / 设置页也会提示推荐与注意
 
 ### 2. 业务服务接入
 

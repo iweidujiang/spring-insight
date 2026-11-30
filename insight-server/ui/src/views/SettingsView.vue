@@ -532,10 +532,19 @@
               </div>
             </div>
 
+            <el-alert
+              v-if="storageModeHint"
+              class="si-settings__alert--sm si-settings__storage-hint"
+              type="info"
+              :title="storageModeHint"
+              :closable="false"
+              show-icon
+              role="status"
+            />
             <div class="si-settings__storage">
               <div class="si-settings__storage-item">
                 <span class="si-settings__storage-label">存储模式</span>
-                <strong>{{ storage.mode || '—' }}</strong>
+                <strong>{{ storageModeDisplay }}</strong>
               </div>
               <div class="si-settings__storage-item">
                 <span class="si-settings__storage-label">累计裁剪</span>
@@ -839,6 +848,30 @@ const retentionLabel = computed(() =>
 const storagePathLabel = computed(() => {
   if (storage.mode === 'file' && storage.filePath) return storage.filePath
   if (storage.mode === 'sqlite' && storage.sqlitePath) return storage.sqlitePath
+  return ''
+})
+
+const storageModeNorm = computed(() => String(storage.mode || '').trim().toLowerCase())
+
+const storageModeDisplay = computed(() => {
+  const m = storageModeNorm.value
+  if (!m) return '—'
+  if (m === 'sqlite') return 'sqlite（推荐）'
+  return m
+})
+
+/** 非 sqlite 时提示推荐与迁移注意；sqlite 仅短提示换模式不迁移 */
+const storageModeHint = computed(() => {
+  const m = storageModeNorm.value
+  if (m === 'memory') {
+    return '当前为内存模式，重启会清空。需要保留链路时推荐改为 sqlite（Compose / 环境变量）；改模式不会自动迁移数据。'
+  }
+  if (m === 'file') {
+    return '当前为 file（JSON）落盘，仍可用。新部署推荐 sqlite；已有 spans.json 不会自动迁入数据库。'
+  }
+  if (m === 'sqlite') {
+    return '当前为推荐的 sqlite 持久化。若改回 file / memory，数据不会自动迁移。'
+  }
   return ''
 })
 const clearDialog = reactive({

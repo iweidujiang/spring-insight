@@ -7,7 +7,7 @@
 # 浏览器：http://localhost:9966/
 # 告警 / AI / Token 等在控制台「设置」页配置（持久化到 /data/runtime-settings.json），无需长串环境变量。
 #
-# 换存储：$env:INSIGHT_STORAGE_MODE="sqlite"|"file"|"memory"
+# 默认 sqlite（推荐）。换存储：$env:INSIGHT_STORAGE_MODE="sqlite"|"file"|"memory"；换模式不迁移数据
 # 控制台登录默认开启（admin / 1）。关闭：$env:INSIGHT_UI_AUTH_ENABLED="false"
 
 name: spring-insight-dev

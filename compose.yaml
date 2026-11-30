@@ -5,7 +5,9 @@
 # 浏览器：http://localhost:9966/
 # 告警 / AI 等在控制台「设置」页配置（持久化到挂卷内 runtime-settings.json）。
 #
-# 默认拉取 GHCR 已发布镜像；本地改代码时可改为 build
+# 默认拉取 GHCR 已发布镜像；本地改代码时可改为 build。
+# 持久化推荐 sqlite（默认）。已在用 file 的部署可设 INSIGHT_STORAGE_MODE=file 保持原状；
+# 换模式不会自动迁移 spans.json ↔ insight.db。
 
 name: spring-insight
 
@@ -21,8 +23,8 @@ services:
     ports:
       - "${INSIGHT_HOST_PORT:-9966}:9966"
     environment:
-      # memory | file | sqlite
-      SPRING_INSIGHT_SERVER_STORAGE_MODE: ${INSIGHT_STORAGE_MODE:-file}
+      # 推荐 sqlite；可选 memory | file（旧 file 用户：INSIGHT_STORAGE_MODE=file）
+      SPRING_INSIGHT_SERVER_STORAGE_MODE: ${INSIGHT_STORAGE_MODE:-sqlite}
       SPRING_INSIGHT_SERVER_STORAGE_FILE_PATH: /data/spans.json
       SPRING_INSIGHT_SERVER_STORAGE_FLUSH_DELAY_MS: "2000"
       SPRING_INSIGHT_SERVER_STORAGE_SQLITE_PATH: /data/insight.db

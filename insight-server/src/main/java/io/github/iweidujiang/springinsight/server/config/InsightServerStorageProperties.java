@@ -6,9 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * insight-server 存储相关配置。
  * <p>
- * {@code memory}：进程内环形缓冲，重启清空。<br>
- * {@code file}：内存查询 + JSON 落盘。<br>
- * {@code sqlite}：SQLite 持久化，重启可恢复（需显式开启）。
+ * {@code memory}：进程内环形缓冲，重启清空（jar 默认）。<br>
+ * {@code file}：内存查询 + JSON 落盘（旧方案，仍可用）。<br>
+ * {@code sqlite}：SQLite 持久化，重启可恢复（推荐；Compose 默认）。换模式不会自动迁移。
  * </p>
  *
  * @since 2026-09-13

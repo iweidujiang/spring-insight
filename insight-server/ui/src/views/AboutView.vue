@@ -54,7 +54,10 @@
           </div>
           <div>
             <dt>存储模式</dt>
-            <dd>{{ storageMode || '—' }}</dd>
+            <dd>
+              <span>{{ storageModeLabel }}</span>
+              <p v-if="storageHint" class="si-about__storage-hint">{{ storageHint }}</p>
+            </dd>
           </div>
           <div>
             <dt>构建时间</dt>
@@ -201,6 +204,31 @@ const mismatchCount = ref(0)
 const reportedAgents = ref<ReportedAgentRow[]>([])
 let timeInterval: number | null = null
 let hintTimer: number | null = null
+
+const storageModeNorm = computed(() => String(storageMode.value || '').trim().toLowerCase())
+
+const storageModeLabel = computed(() => {
+  const m = storageModeNorm.value
+  if (!m) return '—'
+  if (m === 'sqlite') return 'sqlite（推荐持久化）'
+  if (m === 'file') return 'file（JSON 落盘）'
+  if (m === 'memory') return 'memory（重启清空）'
+  return m
+})
+
+const storageHint = computed(() => {
+  const m = storageModeNorm.value
+  if (m === 'sqlite') {
+    return 'Compose / Docker 默认推荐此模式；换模式不会自动迁移已有数据。'
+  }
+  if (m === 'file') {
+    return '仍可用。新部署推荐改为 sqlite；已有 spans.json 不会自动迁入数据库。'
+  }
+  if (m === 'memory') {
+    return '适合临时试用。需要重启后仍保留链路时，请改用 sqlite（见 Compose / README）。'
+  }
+  return ''
+})
 
 const agentVersionForSnippet = computed(() => {
   const v = agentVersion.value.trim()
@@ -420,6 +448,14 @@ onUnmounted(() => {
   font-weight: 600;
   line-height: 1.45;
   color: var(--si-ink-soft);
+}
+
+.si-about__storage-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--si-muted);
 }
 
 .si-about__dl dd {
