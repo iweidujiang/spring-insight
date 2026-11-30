@@ -229,13 +229,30 @@
                   <div><dt>状态</dt><dd>{{ selected.statusCode || '-' }}</dd></div>
                   <div><dt>远端</dt><dd>{{ remoteLabel(selected) }}</dd></div>
                   <div v-if="selectedSql"><dt>SQL</dt><dd class="trace-selected__sql">{{ selectedSql }}</dd></div>
+                  <div v-if="selectedMessagingDestination">
+                    <dt>目的地</dt>
+                    <dd>{{ selectedMessagingDestination }}</dd>
+                  </div>
+                  <div v-if="selectedMessagingOperation">
+                    <dt>消息操作</dt>
+                    <dd>{{ selectedMessagingOperation }}</dd>
+                  </div>
                   <div><dt>spanId</dt><dd><code>{{ selected.spanId }}</code></dd></div>
                   <div><dt>parent</dt><dd><code>{{ selected.parentSpanId || '(root)' }}</code></dd></div>
                 </dl>
 
-                <div v-if="selectedSql" class="trace-aside__actions">
-                  <el-button type="primary" plain size="small" @click="goSimilarSql">
+                <div v-if="selectedSql || selectedMessagingDestination" class="trace-aside__actions">
+                  <el-button v-if="selectedSql" type="primary" plain size="small" @click="goSimilarSql">
                     <el-icon class="me-1"><Coin /></el-icon>同类 SQL
+                  </el-button>
+                  <el-button
+                    v-if="selectedMessagingDestination"
+                    type="primary"
+                    plain
+                    size="small"
+                    @click="goSimilarMessaging"
+                  >
+                    <el-icon class="me-1"><Message /></el-icon>同类消息
                   </el-button>
                 </div>
 
@@ -301,7 +318,7 @@ import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Share, CopyDocument, ArrowUp, ArrowDown, ArrowLeft, MagicStick,
-  Download, Lightning, Refresh, InfoFilled, Operation, WarningFilled, List, Coin
+  Download, Lightning, Refresh, InfoFilled, Operation, WarningFilled, List, Coin, Message
 } from '@element-plus/icons-vue'
 import { ApiService, type AiExplainResult } from '../services/ApiService'
 import AiExplainPanel from '../components/AiExplainPanel.vue'
@@ -420,14 +437,52 @@ const selectedSql = computed(() =>
 
 const selectedSqlFingerprint = computed(() => normalizeSqlFingerprint(selectedSql.value))
 
+const spanTagValue = (span: TraceSpanLike | null | undefined, key: string): string => {
+  const tags = span?.tags
+  if (!tags || typeof tags !== 'object') return ''
+  const v = (tags as Record<string, unknown>)[key]
+  return v == null ? '' : String(v).trim()
+}
+
+const isMessagingSpan = (span: TraceSpanLike | null | undefined): boolean => {
+  const c = String(span?.component || '').trim()
+  return c.toUpperCase() === 'RABBITMQ'
+}
+
+const messagingDestinationFromSpan = (span: TraceSpanLike | null | undefined): string => {
+  if (!span || !isMessagingSpan(span)) return ''
+  const tagged = spanTagValue(span, 'messaging.destination')
+  if (tagged) return tagged
+  return String(span.remoteService || '').trim()
+}
+
+const messagingOperationFromSpan = (span: TraceSpanLike | null | undefined): string => {
+  if (!span || !isMessagingSpan(span)) return ''
+  const tagged = spanTagValue(span, 'messaging.operation')
+  if (tagged) return tagged.toLowerCase()
+  const op = String(span.operationName || '').trim().toUpperCase()
+  if (op.startsWith('RABBIT PRODUCE')) return 'publish'
+  if (op.startsWith('RABBIT CONSUME')) return 'process'
+  return ''
+}
+
+const selectedMessagingDestination = computed(() =>
+  messagingDestinationFromSpan(selected.value)
+)
+
+const selectedMessagingOperation = computed(() =>
+  messagingOperationFromSpan(selected.value)
+)
+
 const tagEntries = computed(() => {
   const tags = selected.value?.tags
   if (!tags || typeof tags !== 'object') return [] as [string, string][]
   return Object.entries(tags)
     .filter(([k, v]) => {
       if (v == null || String(v).length === 0) return false
-      // SQL 已在上方单独展示，避免 Tags 重复堆叠
+      // SQL / 消息字段已在上方单独展示，避免 Tags 重复堆叠
       if (k === 'db.sql' || k === 'sql') return false
+      if (k === 'messaging.destination' || k === 'messaging.operation') return false
       return true
     })
     .map(([k, v]) => [k, String(v)] as [string, string])
@@ -688,6 +743,23 @@ const goSimilarSql = () => {
   })
 }
 
+const goSimilarMessaging = () => {
+  const destination = selectedMessagingDestination.value
+  if (!destination) return
+  const window = resolveWindow(route.query, 24)
+  const service = String(selected.value?.serviceName || '').trim()
+  const operation = selectedMessagingOperation.value
+  router.push({
+    path: '/messaging',
+    query: mergeQuery({}, {
+      ...windowQueryPatch(window),
+      destination,
+      operation: operation || null,
+      service: service || null
+    })
+  })
+}
+
 const goBack = () => {
   if (route.query.ret === 'jdbc') {
     const window = resolveWindow(route.query, 24)
@@ -704,9 +776,33 @@ const goBack = () => {
     })
     return
   }
+  if (route.query.ret === 'messaging') {
+    const window = resolveWindow(route.query, 24)
+    const destination =
+      typeof route.query.destination === 'string' ? route.query.destination.trim() : ''
+    const operation =
+      typeof route.query.operation === 'string' ? route.query.operation.trim() : ''
+    router.push({
+      path: '/messaging',
+      query: mergeQuery(route.query, {
+        ...windowQueryPatch(window),
+        ret: null,
+        span: null,
+        destination: destination || null,
+        operation: operation || null
+      })
+    })
+    return
+  }
   router.push({
     path: '/traces',
-    query: mergeQuery(route.query, { ret: null, span: null, fingerprint: null })
+    query: mergeQuery(route.query, {
+      ret: null,
+      span: null,
+      fingerprint: null,
+      destination: null,
+      operation: null
+    })
   })
 }
 
@@ -1186,6 +1282,9 @@ onMounted(async () => {
 }
 
 .trace-aside__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
   margin: 0.65rem 0 0.85rem;
 }
 

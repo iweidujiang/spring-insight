@@ -21,6 +21,14 @@
     </p>
 
     <SiAlert v-if="loadError" tone="danger" class="si-msg__alert">{{ loadError }}</SiAlert>
+    <SiAlert v-else-if="focusDestination" tone="info" class="si-msg__alert">
+      正在查看同类消息：
+      <code class="si-msg-focus" :title="focusDestination">{{ focusDestination }}</code>
+      <template v-if="focusOperation">
+        · <span class="si-msg-op-type">{{ focusOperation }}</span>
+      </template>
+      <el-button link type="primary" size="small" class="ms-1" @click="clearMessagingFocus">清除</el-button>
+    </SiAlert>
 
     <SiLoading v-if="loading" text="正在加载消息汇总…" />
 
@@ -77,20 +85,21 @@
         <SiSection
           title="按目的地"
           icon="Monitor"
-          :count="summary.byDestination.length"
+          :count="displayedDestinations.length"
           label="按交换机 / 队列聚合"
         >
           <SiDataTable
-            :rows="summary.byDestination"
+            :rows="displayedDestinations"
             :columns="destinationColumns"
             row-key="destination"
+            :row-class="destinationRowClass"
           />
         </SiSection>
 
         <SiSection
           title="按操作"
           icon="Collection"
-          :count="summary.byOperation.length"
+          :count="displayedOperations.length"
           label="按 publish / process 聚合"
         >
           <p class="si-msg-op-hint">按发布 / 消费汇总次数与耗时；点击行或「样例链路」打开 Trace。</p>
@@ -104,9 +113,10 @@
             </li>
           </ul>
           <SiDataTable
-            :rows="summary.byOperation"
+            :rows="displayedOperations"
             :columns="operationColumns"
             :row-key="operationKey"
+            :row-class="operationRowClass"
             clickable
             @row-click="onOperationClick"
           >
@@ -120,7 +130,7 @@
                 plain
                 size="small"
                 :disabled="!row.sampleTraceId"
-                @click.stop="goTrace(row.sampleTraceId, row.sampleSpanId)"
+                @click.stop="goTrace(row.sampleTraceId, row.sampleSpanId, row.sampleDestination || undefined, row.operation)"
               >
                 样例链路
               </el-button>
@@ -128,11 +138,12 @@
           </SiDataTable>
         </SiSection>
 
-        <SiSection title="最近消息 Span" icon="List" :count="summary.recent.length" label="最近消息">
+        <SiSection title="最近消息 Span" icon="List" :count="displayedRecent.length" label="最近消息">
           <SiDataTable
-            :rows="summary.recent"
+            :rows="displayedRecent"
             :columns="recentColumns"
             :row-key="recentKey"
+            :row-class="recentRowClass"
             clickable
             @row-click="onRecentClick"
           >
@@ -161,7 +172,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { InfoFilled, Message } from '@element-plus/icons-vue'
 import SiAlert from '../components/SiAlert.vue'
@@ -204,9 +215,45 @@ type OperationRow = MessagingSummary['byOperation'][number]
 type RecentRow = MessagingSummary['recent'][number]
 
 const summary = ref<MessagingSummary | null>(null)
+/** 从链路「同类消息」或 URL 带入的目的地 / 操作聚焦 */
+const focusDestination = ref('')
+const focusOperation = ref('')
+
+const displayedDestinations = computed(() => {
+  const rows = summary.value?.byDestination || []
+  const dest = focusDestination.value
+  if (!dest) return rows
+  return rows.filter((r) => r.destination === dest)
+})
+
+const displayedOperations = computed(() => {
+  let rows = summary.value?.byOperation || []
+  const op = focusOperation.value
+  const dest = focusDestination.value
+  if (op) {
+    rows = rows.filter((r) => r.operation === op)
+  }
+  if (dest) {
+    rows = rows.filter((r) => !r.sampleDestination || r.sampleDestination === dest)
+  }
+  return rows
+})
+
+const displayedRecent = computed(() => {
+  let rows = summary.value?.recent || []
+  const dest = focusDestination.value
+  const op = focusOperation.value
+  if (dest) {
+    rows = rows.filter((r) => r.destination === dest)
+  }
+  if (op) {
+    rows = rows.filter((r) => r.operation === op)
+  }
+  return rows
+})
 
 const operationBars = computed(() => {
-  const rows = summary.value?.byOperation || []
+  const rows = displayedOperations.value
   if (!rows.length) return []
   const top = rows.slice(0, 8)
   const max = Math.max(...top.map((r) => r.callCount), 1)
@@ -292,9 +339,24 @@ const syncQueryToRoute = () => {
     path: '/messaging',
     query: mergeQuery(route.query, {
       ...windowQueryPatch(observationWindow.value),
-      service: selectedService.value || null
+      service: selectedService.value || null,
+      destination: focusDestination.value || null,
+      operation: focusOperation.value || null
     })
   })
+}
+
+const applyFocusFromRoute = () => {
+  const dest = route.query.destination
+  const op = route.query.operation
+  focusDestination.value = typeof dest === 'string' ? dest.trim() : ''
+  focusOperation.value = typeof op === 'string' ? op.trim().toLowerCase() : ''
+}
+
+const clearMessagingFocus = () => {
+  focusDestination.value = ''
+  focusOperation.value = ''
+  syncQueryToRoute()
 }
 
 const onWindowChange = () => {
@@ -318,21 +380,57 @@ const operationKey = (row: OperationRow) => row.operation || '(unknown)'
 
 const recentKey = (row: RecentRow, index: number) => `${row.spanId || row.traceId}-${index}`
 
+const destinationRowClass = (row: DestinationRow) =>
+  focusDestination.value && row.destination === focusDestination.value
+    ? 'si-msg-row--focus'
+    : undefined
+
+const operationRowClass = (row: OperationRow) =>
+  focusOperation.value && row.operation === focusOperation.value
+    ? 'si-msg-row--focus'
+    : undefined
+
+const recentRowClass = (row: RecentRow) => {
+  const destHit = focusDestination.value && row.destination === focusDestination.value
+  const opHit = focusOperation.value && row.operation === focusOperation.value
+  if (focusDestination.value || focusOperation.value) {
+    if ((!focusDestination.value || destHit) && (!focusOperation.value || opHit)) {
+      return 'si-msg-row--focus'
+    }
+  }
+  return undefined
+}
+
 const onOperationClick = (row: OperationRow) => {
   if (row.sampleTraceId) {
-    goTrace(row.sampleTraceId, row.sampleSpanId)
+    goTrace(
+      row.sampleTraceId,
+      row.sampleSpanId,
+      row.sampleDestination || undefined,
+      row.operation
+    )
   }
 }
 
 const onRecentClick = (row: RecentRow) => {
-  goTrace(row.traceId, row.spanId)
+  goTrace(row.traceId, row.spanId, row.destination || undefined, row.operation || undefined)
 }
 
-const goTrace = (traceId: string, spanId?: string) => {
+const goTrace = (
+  traceId: string,
+  spanId?: string,
+  destination?: string,
+  operation?: string
+) => {
   if (!traceId) return
+  const dest = (destination || focusDestination.value || '').trim()
+  const op = (operation || focusOperation.value || '').trim().toLowerCase()
   const query = mergeQuery({}, {
     ...windowQueryPatch(observationWindow.value),
-    ...(spanId ? { span: spanId } : {})
+    ret: 'messaging',
+    ...(spanId ? { span: spanId } : {}),
+    ...(dest ? { destination: dest } : {}),
+    ...(op ? { operation: op } : {})
   })
   router.push({
     name: 'trace-detail',
@@ -370,22 +468,39 @@ onMounted(async () => {
   observationWindow.value = resolveWindow(route.query, 24)
   selectedService.value =
     typeof route.query.service === 'string' ? route.query.service.trim() : ''
+  applyFocusFromRoute()
   persistWindow(observationWindow.value)
   const q = route.query
   const hasWindowInUrl =
     (typeof q.hours === 'string' && q.hours !== '') ||
     (typeof q.from === 'string' && q.from !== '' && typeof q.to === 'string' && q.to !== '')
-  if (!hasWindowInUrl) {
+  if (!hasWindowInUrl || focusDestination.value || focusOperation.value) {
     syncQueryToRoute()
   }
   await loadServices()
   await load()
 })
+
+watch(
+  () => [route.query.destination, route.query.operation],
+  () => {
+    applyFocusFromRoute()
+  }
+)
 </script>
 
 <style scoped>
 .si-msg__alert {
   margin-bottom: 0.75rem;
+}
+
+.si-msg-focus {
+  font-size: 0.82rem;
+  word-break: break-all;
+}
+
+:deep(.si-msg-row--focus) {
+  background: color-mix(in srgb, var(--si-brand-soft) 55%, transparent) !important;
 }
 
 .si-msg-empty__text {
