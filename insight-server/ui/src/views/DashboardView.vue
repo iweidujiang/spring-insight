@@ -2832,8 +2832,10 @@ onUnmounted(() => {
 
 .si-overview__panel--traces .si-app__list {
   flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .si-overview__rank-canvas,
@@ -3313,10 +3315,12 @@ onUnmounted(() => {
 
 .si-app__row {
   display: grid;
-  grid-template-columns: 3.5rem minmax(0, 1fr) 8.5rem 3.2rem;
+  /* method | path | service | duration | status */
+  grid-template-columns: 3.5rem minmax(0, 1fr) minmax(0, 6.5rem) minmax(0, 8.5rem) auto;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.5rem 0.65rem;
   padding: 0.62rem 0.95rem;
+  min-width: 0;
   cursor: pointer;
   border-bottom: 1px solid var(--card-border);
 }
@@ -3340,7 +3344,8 @@ onUnmounted(() => {
 }
 
 .si-app__service {
-  max-width: 7rem;
+  min-width: 0;
+  max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3348,8 +3353,14 @@ onUnmounted(() => {
   color: var(--si-muted);
 }
 
-.si-app__dur {
+.si-overview__panel--traces .si-app__row > .si-app__dur.si-dur {
   min-width: 0;
-  max-width: none;
+  max-width: 100%;
+  width: 100%;
+}
+
+.si-overview__panel--traces .si-app__row :deep(.si-status-badge) {
+  justify-self: end;
+  white-space: nowrap;
 }
 </style>
