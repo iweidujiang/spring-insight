@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### 新增
+- **低采样率仍上报错误**：把 `spring.insight.sample-rate` 调低后，成功调用仍按比例上报，出错的调用默认仍会进入监测中心；可用 `spring.insight.always-sample-errors=false` 恢复「未抽中则连错误一起丢弃」。出站是否继续采样仍按原来的采样决定，不会因为本地出错就把下游整条链路改成全量采集
+- **可按路径或操作名决定是否上报**：`spring.insight.sample-drop-patterns` 与 `spring.insight.sample-force-patterns` 默认都为空，不改变现有采样。丢弃名单命中的调用（含错误）不再上报；强制名单命中的调用即使没被抽中也会上报。同一条两边都命中时以丢弃为准
+- **消息生产 / 消费追踪**（默认关）：业务侧引入 Spring AMQP 后，可开启 Rabbit 采集。生产端出错总会上报，成功可按慢阈值过滤；开启透传时向消息头写入 `traceparent`。消费端会创建入口 Span，并可从消息头延续同一条链路，便于生产→消费串在一起查看
+
+### 说明
+- 与主线 Boot3 Agent **0.8.0-SNAPSHOT** 能力对齐；本分支只发 Boot2 坐标
+
+### 坐标（SNAPSHOT）
+| 项 | 值 |
+|----|-----|
+| Starter | `io.github.iweidujiang:spring-insight-agent-starter-boot2:0.8.0-SNAPSHOT` |
+| Agent | `io.github.iweidujiang:insight-agent-boot2:0.8.0-SNAPSHOT` |
+
+---
+
 ## [0.7.0] — 2026-11-23
 
 ### 新增

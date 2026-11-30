@@ -69,8 +69,27 @@
     {
       "name": "spring.insight.sample-rate",
       "type": "java.lang.Double",
-      "description": "头部采样率 0.0～1.0。本地根 Trace 按此概率上报；入站 traceparent 跟随上游 flags；子 Span 继承父。默认 1.0。",
+      "description": "头部采样率 0.0～1.0。本地根 Trace 按此概率上报成功调用；入站 traceparent 跟随上游 flags；子 Span 继承父。默认 1.0。错误 Span 是否仍上报见 always-sample-errors。",
       "defaultValue": 1.0,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.always-sample-errors",
+      "type": "java.lang.Boolean",
+      "description": "头部采样未命中时，错误 Span 是否仍上报。默认 true（仅成功按采样丢弃）。",
+      "defaultValue": true,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.sample-drop-patterns",
+      "type": "java.lang.String[]",
+      "description": "匹配则强制不上报的 Ant 模式，对照操作名、http.path 或操作名中的路径。默认空，不改变采样。命中后连错误一并丢弃。",
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.sample-force-patterns",
+      "type": "java.lang.String[]",
+      "description": "匹配则强制上报的 Ant 模式。默认空。与 sample-drop-patterns 同时命中时以丢弃为准。",
       "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
     },
     {
@@ -106,6 +125,20 @@
       "type": "java.lang.Long",
       "description": "Redis 慢命令阈值（毫秒）。成功且低于阈值不上报；<=0 表示成功也全报。默认 500。",
       "defaultValue": 500,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.rabbit-tracing-enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否启用 RabbitMQ 生产/消费追踪。默认 false。生产错误始终上报；消费为入口语义始终尝试上报；开启 http-trace-propagation-enabled 时可向消息头写 traceparent。",
+      "defaultValue": false,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.rabbit-slow-threshold-ms",
+      "type": "java.lang.Long",
+      "description": "Rabbit 生产慢发布阈值（毫秒）。成功且低于阈值不上报；<=0 表示成功也上报。默认 0。",
+      "defaultValue": 0,
       "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
     },
     {

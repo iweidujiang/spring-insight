@@ -249,7 +249,7 @@ public final class InsightJdbcSupport {
     }
 
     private static void report(SpanReportingListener listener, TraceSpan span) {
-        if (listener != null && span.isSampled()) {
+        if (listener != null && span != null) {
             listener.reportSpan(TraceSpan.snapshot(span));
         }
     }

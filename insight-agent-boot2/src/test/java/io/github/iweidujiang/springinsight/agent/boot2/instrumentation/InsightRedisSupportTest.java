@@ -97,6 +97,20 @@ class InsightRedisSupportTest {
     }
 
     @Test
+    void unsampledParent_errorStillReachesListener() {
+        TraceSpan root = TraceContext.startSpan("HTTP GET /x");
+        root.setSampled(false);
+        assertThrows(RuntimeException.class, () ->
+                InsightRedisSupport.traceExecute("SET", "k", "redis", properties, listener, () -> {
+                    throw new RuntimeException("boom");
+                }));
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        assertFalse(captor.getValue().isSampled());
+        assertEquals("REDIS_ERROR", captor.getValue().getErrorCode());
+    }
+
+    @Test
     void error_reportsWithoutPushingStack() {
         TraceContext.startSpan("HTTP GET /x");
         assertThrows(RuntimeException.class, () ->

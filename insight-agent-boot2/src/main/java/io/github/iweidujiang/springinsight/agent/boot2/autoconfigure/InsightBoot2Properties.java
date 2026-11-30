@@ -26,8 +26,23 @@ public class InsightBoot2Properties {
     private boolean httpTracingEnabled = true;
     /**
      * 采样率（0.0 - 1.0）。头部采样：本地根按概率；入站跟随 flags；子 Span 继承。
+     * 错误 Span 是否仍上报见 {@link #alwaysSampleErrors}。
      */
     private double sampleRate = 1.0;
+    /**
+     * 头部采样未命中时，错误 Span 是否仍上报。默认 true（仅成功按采样丢弃）。
+     */
+    private boolean alwaysSampleErrors = true;
+    /**
+     * 匹配则强制不上报的 Ant 模式（操作名、http.path 或操作名中的路径）。
+     * 默认空，不改变采样。命中后连错误一并丢弃，并优先于 {@link #sampleForcePatterns}。
+     */
+    private String[] sampleDropPatterns = new String[0];
+    /**
+     * 匹配则强制上报的 Ant 模式。默认空，不改变采样。
+     * 与 {@link #sampleDropPatterns} 同时命中时以丢弃为准。
+     */
+    private String[] sampleForcePatterns = new String[0];
     /**
      * 是否在 HTTP 出入站透传 W3C {@code traceparent}（跨服务共享 TraceId）。
      * <p>默认 true；已覆盖 Servlet/WebFlux 入站、RestTemplate/OpenFeign/WebClient/Gateway 出站。</p>
@@ -51,6 +66,15 @@ public class InsightBoot2Properties {
      * Redis 慢命令阈值（毫秒）。成功且耗时低于阈值时不上报；{@code <=0} 表示成功也上报。
      */
     private long redisSlowThresholdMs = 500L;
+    /**
+     * 是否启用 RabbitMQ 生产/消费追踪（默认关）。
+     * 生产错误始终上报，成功受 {@link #rabbitSlowThresholdMs} 约束；消费为入口语义始终尝试上报。
+     */
+    private boolean rabbitTracingEnabled = false;
+    /**
+     * Rabbit 生产慢发布阈值（毫秒）。{@code <=0} 表示成功也上报。
+     */
+    private long rabbitSlowThresholdMs = 0L;
     /** 是否桥接宿主 MeterRegistry（无 Micrometer/无 MeterRegistry 时自动跳过） */
     private boolean micrometerEnabled = true;
     private boolean diagnosticLogs = false;
@@ -117,6 +141,48 @@ public class InsightBoot2Properties {
      */
     public void setSampleRate(double sampleRate) {
         this.sampleRate = sampleRate;
+    }
+
+    /**
+     * @return 未采样错误是否仍上报
+     */
+    public boolean isAlwaysSampleErrors() {
+        return alwaysSampleErrors;
+    }
+
+    /**
+     * @param alwaysSampleErrors 未采样错误是否仍上报
+     */
+    public void setAlwaysSampleErrors(boolean alwaysSampleErrors) {
+        this.alwaysSampleErrors = alwaysSampleErrors;
+    }
+
+    /**
+     * @return 采样丢弃名单
+     */
+    public String[] getSampleDropPatterns() {
+        return sampleDropPatterns;
+    }
+
+    /**
+     * @param sampleDropPatterns 采样丢弃名单
+     */
+    public void setSampleDropPatterns(String[] sampleDropPatterns) {
+        this.sampleDropPatterns = sampleDropPatterns;
+    }
+
+    /**
+     * @return 采样强制上报名单
+     */
+    public String[] getSampleForcePatterns() {
+        return sampleForcePatterns;
+    }
+
+    /**
+     * @param sampleForcePatterns 采样强制上报名单
+     */
+    public void setSampleForcePatterns(String[] sampleForcePatterns) {
+        this.sampleForcePatterns = sampleForcePatterns;
     }
 
     /**
@@ -187,6 +253,34 @@ public class InsightBoot2Properties {
      */
     public void setRedisSlowThresholdMs(long redisSlowThresholdMs) {
         this.redisSlowThresholdMs = redisSlowThresholdMs;
+    }
+
+    /**
+     * @return 是否启用 Rabbit 追踪
+     */
+    public boolean isRabbitTracingEnabled() {
+        return rabbitTracingEnabled;
+    }
+
+    /**
+     * @param rabbitTracingEnabled 是否启用 Rabbit 追踪
+     */
+    public void setRabbitTracingEnabled(boolean rabbitTracingEnabled) {
+        this.rabbitTracingEnabled = rabbitTracingEnabled;
+    }
+
+    /**
+     * @return Rabbit 慢发布阈值（毫秒）
+     */
+    public long getRabbitSlowThresholdMs() {
+        return rabbitSlowThresholdMs;
+    }
+
+    /**
+     * @param rabbitSlowThresholdMs 慢发布阈值；{@code <=0} 表示成功也上报
+     */
+    public void setRabbitSlowThresholdMs(long rabbitSlowThresholdMs) {
+        this.rabbitSlowThresholdMs = rabbitSlowThresholdMs;
     }
 
     /**

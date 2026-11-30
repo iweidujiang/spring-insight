@@ -157,6 +157,32 @@ public class InsightJdbcSupportTest {
     }
 
     /**
+     * 父 Span 未采样时，SQL 错误仍交给上报监听器。
+     */
+    @Test
+    public void unsampledParent_errorStillReachesListener() {
+        TraceSpan root = TraceContext.startSpan("HTTP GET /x");
+        root.setSampled(false);
+        assertThrows(SQLException.class, new org.junit.jupiter.api.function.Executable() {
+            @Override
+            public void execute() throws Throwable {
+                InsightJdbcSupport.traceExecute(
+                        "UPDATE t SET a=1", "db", properties, listener,
+                        new InsightJdbcSupport.SqlCallable<Void>() {
+                            @Override
+                            public Void call() throws SQLException {
+                                throw new SQLException("boom");
+                            }
+                        });
+            }
+        });
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        assertFalse(captor.getValue().isSampled());
+        assertEquals("SQL_ERROR", captor.getValue().getErrorCode());
+    }
+
+    /**
      * 阈值为 0 时成功也上报。
      *
      * @throws Exception 不应抛出
