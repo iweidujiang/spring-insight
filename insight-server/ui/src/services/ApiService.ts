@@ -816,6 +816,129 @@ export class ApiService {
     }
   }
 
+  /** 消息追踪汇总（消息页）：KPI / 按目的地 / 按操作 / 最近 Span */
+  static async getMessagingSummary(
+    hours: HoursOrWindow = 24,
+    service?: string,
+    recentLimit: number = 50
+  ): Promise<{
+    hours: number
+    serviceName: string
+    kpis: {
+      spanCount: number
+      errorCount: number
+      slowCount: number
+      avgMs: number
+      p95Ms: number
+      maxMs: number
+    }
+    byDestination: Array<{
+      destination: string
+      callCount: number
+      errorCount: number
+      slowCount: number
+      avgMs: number
+      maxMs: number
+    }>
+    byOperation: Array<{
+      operation: string
+      callCount: number
+      errorCount: number
+      slowCount: number
+      avgMs: number
+      p95Ms: number
+      maxMs: number
+      sampleDestination: string | null
+      sampleTraceId: string
+      sampleSpanId: string
+      sampleServiceName: string
+    }>
+    recent: Array<{
+      traceId: string
+      spanId: string
+      serviceName: string
+      operationName: string
+      remoteService: string
+      startTime: number
+      durationMs: number
+      statusCode: string
+      errorCode: string
+      success: boolean | null
+      slow: boolean
+      operation: string | null
+      destination: string | null
+      routingKey: string | null
+    }>
+  }> {
+    const qs = new URLSearchParams({
+      recentLimit: String(recentLimit)
+    })
+    appendWindowParams(qs, hours, 24)
+    if (service && service.trim()) qs.set('service', service.trim())
+    const raw = await request<any>(`/messaging/summary?${qs.toString()}`)
+    const k = raw?.kpis ?? {}
+    const mapDestination = (row: any) => ({
+      destination: String(row.destination ?? ''),
+      callCount: Number(row.callCount ?? row.call_count ?? 0),
+      errorCount: Number(row.errorCount ?? row.error_count ?? 0),
+      slowCount: Number(row.slowCount ?? row.slow_count ?? 0),
+      avgMs: Number(row.avgMs ?? row.avg_ms ?? 0),
+      maxMs: Number(row.maxMs ?? row.max_ms ?? 0)
+    })
+    const mapOperation = (row: any) => ({
+      operation: String(row.operation ?? ''),
+      callCount: Number(row.callCount ?? row.call_count ?? 0),
+      errorCount: Number(row.errorCount ?? row.error_count ?? 0),
+      slowCount: Number(row.slowCount ?? row.slow_count ?? 0),
+      avgMs: Number(row.avgMs ?? row.avg_ms ?? 0),
+      p95Ms: Number(row.p95Ms ?? row.p95_ms ?? 0),
+      maxMs: Number(row.maxMs ?? row.max_ms ?? 0),
+      sampleDestination: row.sampleDestination ?? row.sample_destination ?? null,
+      sampleTraceId: String(row.sampleTraceId ?? row.sample_trace_id ?? ''),
+      sampleSpanId: String(row.sampleSpanId ?? row.sample_span_id ?? ''),
+      sampleServiceName: String(row.sampleServiceName ?? row.sample_service_name ?? '')
+    })
+    const mapRecent = (row: any) => ({
+      traceId: String(row.traceId ?? row.trace_id ?? ''),
+      spanId: String(row.spanId ?? row.span_id ?? ''),
+      serviceName: String(row.serviceName ?? row.service_name ?? ''),
+      operationName: String(row.operationName ?? row.operation_name ?? ''),
+      remoteService: String(row.remoteService ?? row.remote_service ?? ''),
+      startTime: Number(row.startTime ?? row.start_time ?? 0),
+      durationMs: Number(row.durationMs ?? row.duration_ms ?? 0),
+      statusCode: String(row.statusCode ?? row.status_code ?? ''),
+      errorCode: String(row.errorCode ?? row.error_code ?? ''),
+      success: row.success == null ? null : Boolean(row.success),
+      slow: Boolean(row.slow),
+      operation: row.operation ?? null,
+      destination: row.destination ?? null,
+      routingKey: row.routingKey ?? row.routing_key ?? null
+    })
+    return {
+      hours: Number(raw.hours ?? hours),
+      serviceName: String(raw.serviceName ?? service ?? ''),
+      kpis: {
+        spanCount: Number(k.spanCount ?? k.span_count ?? 0),
+        errorCount: Number(k.errorCount ?? k.error_count ?? 0),
+        slowCount: Number(k.slowCount ?? k.slow_count ?? 0),
+        avgMs: Number(k.avgMs ?? k.avg_ms ?? 0),
+        p95Ms: Number(k.p95Ms ?? k.p95_ms ?? 0),
+        maxMs: Number(k.maxMs ?? k.max_ms ?? 0)
+      },
+      byDestination: Array.isArray(raw.byDestination)
+        ? raw.byDestination.map(mapDestination)
+        : Array.isArray(raw.by_destination)
+          ? raw.by_destination.map(mapDestination)
+          : [],
+      byOperation: Array.isArray(raw.byOperation)
+        ? raw.byOperation.map(mapOperation)
+        : Array.isArray(raw.by_operation)
+          ? raw.by_operation.map(mapOperation)
+          : [],
+      recent: Array.isArray(raw.recent) ? raw.recent.map(mapRecent) : []
+    }
+  }
+
   static async getErrorAnalysis(hours: HoursOrWindow = 24): Promise<any[]> {
     const qs = new URLSearchParams()
     appendWindowParams(qs, hours, 24)

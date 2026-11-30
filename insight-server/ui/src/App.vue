@@ -142,6 +142,7 @@ const navGroups = [
       { to: '/traces', label: '链路追踪', icon: 'List', match: (p: string) => p === '/traces' || p.startsWith('/traces/') },
       { to: '/jdbc', label: '数据库', icon: 'Coin', match: (p: string) => p === '/jdbc' },
       { to: '/redis', label: '缓存', icon: 'Box', match: (p: string) => p === '/redis' },
+      { to: '/messaging', label: '消息', icon: 'Message', match: (p: string) => p === '/messaging' },
       { to: '/error-analysis', label: '错误分析', icon: 'WarningFilled', match: (p: string) => p === '/error-analysis' }
     ]
   },

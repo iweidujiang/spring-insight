@@ -5,7 +5,7 @@ const HOURS_KEY = 'si.ui.hours'
 const WINDOW_KEY = 'si.ui.window'
 const SERVICE_KEY = 'si.ui.service'
 
-const OBSERVATION_PATHS = new Set(['/', '/topology', '/traces', '/jdbc', '/redis', '/error-analysis', '/services'])
+const OBSERVATION_PATHS = new Set(['/', '/topology', '/traces', '/jdbc', '/redis', '/messaging', '/error-analysis', '/services'])
 
 /** 滚动近 N 小时，或绝对起止（epoch ms，半开 [from, to)） */
 export type ObservationWindow =

@@ -416,6 +416,31 @@ public class CollectorApiController {
     }
 
     /**
+     * 消息追踪汇总（消息页）。
+     *
+     * @param hours       时间窗小时
+     * @param service     可选业务服务名
+     * @param recentLimit 最近 RABBITMQ Span 条数
+     * @return summary JSON
+     */
+    @GetMapping("/messaging/summary")
+    public ResponseEntity<?> getMessagingSummary(
+            @RequestParam(value = "hours", defaultValue = "24") int hours,
+            @RequestParam(value = "from", required = false) Long from,
+            @RequestParam(value = "to", required = false) Long to,
+            @RequestParam(value = "service", required = false) String service,
+            @RequestParam(value = "recentLimit", defaultValue = "50") int recentLimit) {
+        try {
+            return ResponseEntity.ok(traceSpanPersistenceService.getMessagingSummary(
+                    QueryWindow.resolve(hours, from, to), service, recentLimit));
+        } catch (Exception e) {
+            rethrowIfSnapshotBudgetExceeded(e);
+            log.error("获取消息汇总失败", e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    /**
      * 错误分析增强：按 HTTP 状态码 / 异常类聚合（含服务级摘要）。
      *
      * @param hours 时间窗口小时

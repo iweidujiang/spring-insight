@@ -242,6 +242,7 @@ const demoSteps = [
   { to: '/topology', label: '拓扑图', hint: '确认服务依赖边' },
   { to: '/jdbc', label: '数据库', hint: '开启 jdbc-tracing-enabled 后看慢 SQL / 错误' },
   { to: '/redis', label: '缓存', hint: '开启 redis-tracing-enabled 后看慢命令 / 错误' },
+  { to: '/messaging', label: '消息', hint: '开启 rabbit-tracing-enabled 后看发布 / 消费与慢消息' },
   { to: '/traces', label: '链路详情', hint: '打开一条 Trace →「排障包」下载脱敏 JSON' },
   { to: '/settings?section=ai', label: '设置 · AI', hint: '看就绪态 / 模型 / 失败原因；未配齐时按钮灰显有提示' }
 ]

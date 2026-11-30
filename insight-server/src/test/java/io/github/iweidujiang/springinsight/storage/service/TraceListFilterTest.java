@@ -260,6 +260,72 @@ class TraceListFilterTest {
     }
 
     @Test
+    void messagingSummary_aggregatesByDestinationAndOperation() {
+        long now = System.currentTimeMillis();
+        TraceSpan http = span("sca-order", "t-http", "GET /order/1", true, now - 2_000, 40);
+        http.setComponent("Servlet");
+
+        TraceSpan slowPublish = span("sca-order", "t-rabbit-pub", "RABBIT PRODUCE sca.demo.orders", true, now - 1_000, 80);
+        slowPublish.setComponent("RABBITMQ");
+        slowPublish.setRemoteService("sca.demo.orders");
+        slowPublish.setTags(Map.of(
+                "messaging.operation", "publish",
+                "messaging.destination", "sca.demo.orders",
+                "messaging.rabbitmq.slow", "true",
+                "messaging.rabbitmq.routing_key", "order.created"));
+
+        TraceSpan errConsume = span("sca-user", "t-rabbit-con", "RABBIT CONSUME sca.demo.orders.created", false, now - 500, 12);
+        errConsume.setComponent("RABBITMQ");
+        errConsume.setRemoteService("sca.demo.orders.created");
+        errConsume.setTags(Map.of(
+                "messaging.operation", "process",
+                "messaging.destination", "sca.demo.orders.created"));
+
+        TraceSpan otherSvc = span("sca-gateway", "t-other", "RABBIT PRODUCE other.ex", true, now - 300, 3);
+        otherSvc.setComponent("RABBITMQ");
+        otherSvc.setRemoteService("other.ex");
+        otherSvc.setTags(Map.of("messaging.operation", "publish", "messaging.destination", "other.ex"));
+
+        TraceSpanPersistenceService persistence = persistence(http, slowPublish, errConsume, otherSvc);
+        Map<String, Object> all = persistence.getMessagingSummary(24, null, 10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(3, ((Number) kpis.get("spanCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("errorCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("slowCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byDestination = (List<Map<String, Object>>) all.get("byDestination");
+        assertEquals(3, byDestination.size());
+        assertTrue(byDestination.stream().anyMatch(r -> "sca.demo.orders".equals(r.get("destination"))));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byOperation = (List<Map<String, Object>>) all.get("byOperation");
+        assertTrue(byOperation.size() >= 2);
+        Map<String, Object> publishRow = byOperation.stream()
+                .filter(r -> "publish".equals(r.get("operation")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(2, ((Number) publishRow.get("callCount")).intValue());
+        assertEquals(1, ((Number) publishRow.get("slowCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> recent = (List<Map<String, Object>>) all.get("recent");
+        assertEquals(3, recent.size());
+        assertTrue(recent.stream().noneMatch(r -> "GET /order/1".equals(r.get("operationName"))));
+        assertEquals("order.created", recent.stream()
+                .filter(r -> Boolean.TRUE.equals(r.get("slow")))
+                .findFirst()
+                .orElseThrow()
+                .get("routingKey"));
+
+        Map<String, Object> filtered = persistence.getMessagingSummary(24, "sca-order", 10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> fk = (Map<String, Object>) filtered.get("kpis");
+        assertEquals(1, ((Number) fk.get("spanCount")).intValue());
+    }
+
+    @Test
     void serviceDependencies_excludesJdbcRemoteEdges() {
         long now = System.currentTimeMillis();
         TraceSpan http = span("boot2-demo-consumer", "t1", "GET /call-jdbc-slow", true, now - 1_000, 800);

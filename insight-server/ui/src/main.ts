@@ -12,6 +12,7 @@ import TraceCompareView from './views/TraceCompareView.vue'
 import ErrorAnalysisView from './views/ErrorAnalysisView.vue'
 import JdbcView from './views/JdbcView.vue'
 import RedisView from './views/RedisView.vue'
+import MessagingView from './views/MessagingView.vue'
 import ServiceDetailView from './views/ServiceDetailView.vue'
 import ServicesView from './views/ServicesView.vue'
 import SettingsView from './views/SettingsView.vue'
@@ -85,6 +86,12 @@ const router = createRouter({
       name: 'redis',
       component: RedisView,
       meta: { title: '缓存' }
+    },
+    {
+      path: '/messaging',
+      name: 'messaging',
+      component: MessagingView,
+      meta: { title: '消息' }
     },
     {
       path: '/services',
