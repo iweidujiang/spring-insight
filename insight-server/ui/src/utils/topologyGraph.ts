@@ -13,6 +13,18 @@ export interface ServiceDependency {
   targetService: string
   callCount: number
   avgDuration?: number
+  /** messaging = Rabbit 等消息边；缺省为普通服务调用 */
+  edgeKind?: string
+  /** messaging = 交换机 / 队列等目的地节点 */
+  targetNodeKind?: string
+  component?: string
+  messagingOperation?: string
+}
+
+/** 是否为消息类依赖边 */
+export function isMessagingDependency(dep: ServiceDependency | null | undefined): boolean {
+  return String(dep?.edgeKind || '').toLowerCase() === 'messaging'
+    || String(dep?.targetNodeKind || '').toLowerCase() === 'messaging'
 }
 
 export interface TopologyHighlight {
@@ -219,10 +231,18 @@ export function buildTopologyOption(
   const pathNodes = pathNodeSet(highlight)
   const hasPathHighlight = pathEdges.size > 0 || pathNodes.size > 0
   const hasSelectionHighlight = !!(highlight.edge || highlight.node || hasPathHighlight)
+  const messagingNodes = new Set<string>()
+  for (const dep of dependencies) {
+    if (isMessagingDependency(dep) && dep.targetService) {
+      messagingNodes.add(dep.targetService)
+    }
+  }
+  const messagingEdgeColor = darkTech ? 'rgba(167, 139, 250, 0.85)' : '#7c3aed'
 
   dependencies.forEach((dep) => {
     callCounts.set(dep.sourceService, (callCounts.get(dep.sourceService) || 0) + dep.callCount)
     callCounts.set(dep.targetService, (callCounts.get(dep.targetService) || 0) + dep.callCount)
+    const messaging = isMessagingDependency(dep)
     const edgeHit =
       !!highlight.edge &&
       highlight.edge.source === dep.sourceService &&
@@ -230,13 +250,15 @@ export function buildTopologyOption(
     const onUpstreamPath =
       !edgeHit && pathEdges.has(edgeKey(dep.sourceService, dep.targetService))
 
-    // 连线颜色：按状态区分
+    // 连线颜色：消息边用独立色；服务边仍按耗时区分
     let edgeColor: any = darkTech ? 'rgba(56, 189, 248, 0.6)' : theme.muted
     let isEdgeError = false
     if (edgeHit) {
       edgeColor = theme.brand
     } else if (onUpstreamPath) {
       edgeColor = darkTech ? 'rgba(45, 212, 191, 0.85)' : theme.brand
+    } else if (messaging) {
+      edgeColor = messagingEdgeColor
     } else if (dep.avgDuration && dep.avgDuration > 1000) {
       edgeColor = darkTech ? 'rgba(239, 68, 68, 0.9)' : theme.danger // 慢调用 - 红色
       isEdgeError = true
@@ -261,7 +283,7 @@ export function buildTopologyOption(
             : (isEdgeError ? 1 : 0.9)
     }
 
-    if (darkTech && !edgeHit && !onUpstreamPath) {
+    if ((darkTech && !edgeHit && !onUpstreamPath) || (messaging && !edgeHit)) {
       edgeLineStyle.type = 'dashed' as const
       edgeLineStyle.dashOffset = 0
       if (isEdgeError) {
@@ -269,18 +291,30 @@ export function buildTopologyOption(
       }
     }
 
+    const opLabel = messaging
+      ? (dep.messagingOperation === 'publish'
+          ? '发布'
+          : dep.messagingOperation === 'process'
+            ? '消费'
+            : '消息')
+      : ''
+
     links.push({
       source: dep.sourceService,
       target: dep.targetService,
       value: dep.callCount,
       avgDuration: dep.avgDuration ?? 0,
+      edgeKind: messaging ? 'messaging' : undefined,
+      messagingOperation: dep.messagingOperation,
       label: {
         show: !compact || dependencies.length <= 12,
-        formatter: `${dep.callCount}`,
+        formatter: messaging ? `${opLabel} ${dep.callCount}` : `${dep.callCount}`,
         fontSize: compact ? 10 : 11,
         color: edgeHit || onUpstreamPath
           ? theme.brand
-          : (darkTech ? 'rgba(255,255,255,0.7)' : theme.inkSoft),
+          : messaging
+            ? messagingEdgeColor
+            : (darkTech ? 'rgba(255,255,255,0.7)' : theme.inkSoft),
         fontWeight: edgeHit ? 700 : onUpstreamPath ? 600 : 500,
         backgroundColor: darkTech ? 'rgba(15, 23, 42, 0.8)' : theme.surface,
         padding: [2, 6],
@@ -306,16 +340,19 @@ export function buildTopologyOption(
       (highlight.edge.source === name || highlight.edge.target === name)
     const onUpstreamNode = pathNodes.has(name)
     const dimmed = hasSelectionHighlight && !nodeHit && !onSelectedEdge && !onUpstreamNode
+    const messagingNode = messagingNodes.has(name)
     const health = healthBy?.[name]
     const errorCount = Number(errorBy[name]) || 0
-    const color = resolveNodeColor(
-      health?.level,
-      errorCount,
-      theme,
-      index,
-      healthEnabled
-    )
-    const icon = inferServiceIcon(name)
+    const color = messagingNode
+      ? (darkTech ? '#a78bfa' : '#7c3aed')
+      : resolveNodeColor(
+          health?.level,
+          errorCount,
+          theme,
+          index,
+          healthEnabled
+        )
+    const icon = messagingNode ? '📨' : inferServiceIcon(name)
     const pathAccent = onSelectedEdge || onUpstreamNode
 
     const baseSize = Math.max(
@@ -326,14 +363,15 @@ export function buildTopologyOption(
     return {
       name,
       value,
-      healthScore: health?.score,
-      healthLevel: health?.level,
-      healthErrorRate: health?.errorRate,
-      healthP95: health?.p95,
-      healthHasData: health?.hasData,
-      errorCount,
+      nodeKind: messagingNode ? 'messaging' : 'service',
+      healthScore: messagingNode ? undefined : health?.score,
+      healthLevel: messagingNode ? undefined : health?.level,
+      healthErrorRate: messagingNode ? undefined : health?.errorRate,
+      healthP95: messagingNode ? undefined : health?.p95,
+      healthHasData: messagingNode ? undefined : health?.hasData,
+      errorCount: messagingNode ? 0 : errorCount,
       symbolSize: baseSize,
-      symbol: 'roundRect',
+      symbol: messagingNode ? 'diamond' : 'roundRect',
       itemStyle: {
         color: {
           type: 'linear' as const,
@@ -361,7 +399,7 @@ export function buildTopologyOption(
         show: true,
         position: 'bottom' as const,
         distance: 8,
-        formatter: '{b}',
+        formatter: messagingNode ? `{b}\n消息` : '{b}',
         fontSize: compact ? 10 : nodeHit || onSelectedEdge ? 13 : 12,
         fontWeight: nodeHit || onSelectedEdge ? 700 : 600,
         color: dimmed ? theme.muted : (darkTech ? 'rgba(255,255,255,0.9)' : theme.ink),

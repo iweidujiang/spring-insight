@@ -360,7 +360,7 @@ public class TraceSpanPersistenceService {
 
     /**
      * 服务间依赖边汇总（拓扑用）。
-     * <p>不含 {@code component=JDBC}/{@code REDIS}/{@code RABBITMQ}：库 / 缓存 / 消息目的地不进服务拓扑。</p>
+     * <p>不含 {@code component=JDBC}/{@code REDIS}。{@code RABBITMQ} 进拓扑，边带 {@code edge_kind=messaging}。</p>
      *
      * @param lastHours 时间窗口；{@code <=0} 不限
      * @return 依赖边汇总
@@ -394,6 +394,8 @@ public class TraceSpanPersistenceService {
         record Key(String src, String tgt) {}
         // [callCount, durationSum, lastStartMs]
         Map<Key, long[]> agg = new HashMap<>();
+        Map<Key, String> messagingOp = new HashMap<>();
+        Set<Key> messagingKeys = new HashSet<>();
         for (TraceSpan s : heavySnapshot()) {
             if (s == null) {
                 continue;
@@ -420,6 +422,13 @@ public class TraceSpanPersistenceService {
             if (t > a[2]) {
                 a[2] = t;
             }
+            if (isMessagingComponent(s)) {
+                messagingKeys.add(k);
+                String op = tagValue(s, "messaging.operation");
+                if (op != null && !op.isBlank()) {
+                    messagingOp.putIfAbsent(k, op.trim());
+                }
+            }
         }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<Key, long[]> e : agg.entrySet()) {
@@ -436,6 +445,15 @@ public class TraceSpanPersistenceService {
             if (lastMs > 0L) {
                 row.put("last_seen", Instant.ofEpochMilli(lastMs).truncatedTo(ChronoUnit.SECONDS).toString());
                 row.put("last_seen_epoch_ms", lastMs);
+            }
+            if (messagingKeys.contains(e.getKey())) {
+                row.put("edge_kind", "messaging");
+                row.put("target_node_kind", "messaging");
+                row.put("component", "RABBITMQ");
+                String op = messagingOp.get(e.getKey());
+                if (op != null && !op.isBlank()) {
+                    row.put("messaging_operation", op);
+                }
             }
             out.add(row);
         }
@@ -1364,8 +1382,8 @@ public class TraceSpanPersistenceService {
                 }
                 durationsByService.computeIfAbsent(name, x -> new ArrayList<>()).add(Math.max(0L, dur));
             }
-            // 热边与拓扑一致：不把 JDBC / Redis 当成服务下游
-            if (!isTopologyExcludedRemote(s)) {
+            // 仪表盘热边：不含库 / 缓存 / 消息目的地（消息边只在拓扑页展示）
+            if (!isTopologyExcludedRemote(s) && !isMessagingComponent(s)) {
                 String remote = s.getRemoteService();
                 if (remote != null && !remote.isBlank()) {
                     String src = name != null ? name : "";
@@ -1534,7 +1552,7 @@ public class TraceSpanPersistenceService {
                 });
                 row.put("count", ((Number) row.get("count")).longValue() + 1L);
             }
-            if (!isTopologyExcludedRemote(s)) {
+            if (!isTopologyExcludedRemote(s) && !isMessagingComponent(s)) {
                 String remote = s.getRemoteService();
                 if (remote != null && !remote.isBlank()) {
                     String src = name != null ? name : "";
@@ -1915,10 +1933,9 @@ public class TraceSpanPersistenceService {
     }
 
     /**
-     * 不进入服务拓扑 / 热边的依赖（库、缓存、消息中间件目的地等基础设施）。
+     * 不进入服务拓扑的依赖（库、缓存等基础设施）。
      * <p>
-     * Rabbit 的交换机 / 队列名会写在 {@code remoteService}，但不是业务服务节点，
-     * 与 JDBC / Redis 一样先从服务拓扑排除；消息观测页再单独展示。
+     * {@code RABBITMQ} 不在此排除：拓扑以 {@code edge_kind=messaging} 区分消息目的地。
      * </p>
      *
      * @param s Span
@@ -1933,9 +1950,21 @@ public class TraceSpanPersistenceService {
             return false;
         }
         String n = c.trim();
-        return "JDBC".equalsIgnoreCase(n)
-                || "REDIS".equalsIgnoreCase(n)
-                || "RABBITMQ".equalsIgnoreCase(n);
+        return "JDBC".equalsIgnoreCase(n) || "REDIS".equalsIgnoreCase(n);
+    }
+
+    /**
+     * 是否为消息中间件类 Span（当前仅 Rabbit）。
+     *
+     * @param s Span
+     * @return true 表示消息生产 / 消费
+     */
+    static boolean isMessagingComponent(TraceSpan s) {
+        if (s == null) {
+            return false;
+        }
+        String c = s.getComponent();
+        return c != null && "RABBITMQ".equalsIgnoreCase(c.trim());
     }
 
     private static boolean isJdbcSlow(TraceSpan s) {

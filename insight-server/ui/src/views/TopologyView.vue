@@ -223,10 +223,10 @@
             </h3>
 
             <template v-if="selection.kind === 'node' && selection.service">
-              <p class="si-topo-rail__kicker">服务节点</p>
+              <p class="si-topo-rail__kicker">{{ isMessagingNode(selection.service) ? '消息目的地' : '服务节点' }}</p>
               <p class="si-topo-rail__name">{{ selection.service }}</p>
               <p
-                v-if="getServicePresence(selection.service) === 'stale'"
+                v-if="!isMessagingNode(selection.service) && getServicePresence(selection.service) === 'stale'"
                 class="si-topo-rail__stale"
                 :title="presenceTitleFor(selection.service)"
               >
@@ -235,8 +235,11 @@
               <dl class="si-topo-rail__stats">
                 <div><dt>关联调用</dt><dd>{{ nodeCallCount(selection.service) }}</dd></div>
                 <div><dt>平均耗时</dt><dd>{{ formatMs(nodeAvgMs(selection.service)) }}</dd></div>
-                <div><dt>错误</dt><dd :class="{ 'si-topo-text--danger': nodeErrorCount(selection.service) > 0 }">{{ nodeErrorCount(selection.service) }}</dd></div>
-                <div v-if="nodeHealth(selection.service)">
+                <div v-if="!isMessagingNode(selection.service)">
+                  <dt>错误</dt>
+                  <dd :class="{ 'si-topo-text--danger': nodeErrorCount(selection.service) > 0 }">{{ nodeErrorCount(selection.service) }}</dd>
+                </div>
+                <div v-if="!isMessagingNode(selection.service) && nodeHealth(selection.service)">
                   <dt>
                     健康分
                     <el-tooltip
@@ -260,7 +263,7 @@
                     <span class="si-topo-rail__level">{{ healthLevelText(nodeHealth(selection.service)!.level) }}</span>
                   </dd>
                 </div>
-                <template v-if="nodeHealth(selection.service)">
+                <template v-if="!isMessagingNode(selection.service) && nodeHealth(selection.service)">
                   <div>
                     <dt>错误率</dt>
                     <dd>{{ formatHealthRate(nodeHealth(selection.service)!.errorRate) }}</dd>
@@ -276,10 +279,23 @@
                 </template>
               </dl>
               <div class="si-topo-rail__actions">
-                <el-button type="primary" size="small" class="si-topo-btn--block" @click="goServiceDetail(selection.service)">
+                <el-button
+                  v-if="!isMessagingNode(selection.service)"
+                  type="primary"
+                  size="small"
+                  class="si-topo-btn--block"
+                  @click="goServiceDetail(selection.service)"
+                >
                   服务详情
                 </el-button>
-                <el-button type="primary" plain size="small" class="si-topo-btn--block" @click="goServiceTraces(selection.service)">
+                <el-button
+                  v-if="!isMessagingNode(selection.service)"
+                  type="primary"
+                  plain
+                  size="small"
+                  class="si-topo-btn--block"
+                  @click="goServiceTraces(selection.service)"
+                >
                   查看该服务链路
                 </el-button>
                 <el-button size="small" class="si-topo-btn--block" @click="clearSelection">
@@ -289,13 +305,16 @@
             </template>
 
             <template v-else-if="selection.kind === 'edge' && selection.service && selection.peer">
-              <p class="si-topo-rail__kicker">调用链路</p>
+              <p class="si-topo-rail__kicker">{{ isMessagingEdge(selection.service, selection.peer) ? '消息链路' : '调用链路' }}</p>
               <p class="si-topo-rail__edge">
                 <span>{{ selection.service }}</span>
                 <el-icon class="si-topo-rail__arrow"><ArrowRight /></el-icon>
                 <span>{{ selection.peer }}</span>
               </p>
-              <p class="si-topo-rail__path-hint">{{ upstreamPathHint }}</p>
+              <p v-if="messagingEdgeOpLabel(selection.service, selection.peer)" class="si-topo-rail__path-hint">
+                {{ messagingEdgeOpLabel(selection.service, selection.peer) }}
+              </p>
+              <p v-else class="si-topo-rail__path-hint">{{ upstreamPathHint }}</p>
               <dl class="si-topo-rail__stats">
                 <div><dt>调用次数</dt><dd>{{ edgeCallCount(selection.service, selection.peer) }}</dd></div>
                 <div><dt>平均耗时</dt><dd>{{ formatMs(edgeAvgMs(selection.service, selection.peer)) }}</dd></div>
@@ -304,10 +323,16 @@
                 <el-button type="primary" size="small" class="si-topo-btn--block" @click="goServiceTraces(selection.service)">
                   查看调用方链路
                 </el-button>
-                <el-button size="small" class="si-topo-btn--block" @click="goServiceTraces(selection.peer)">
+                <el-button
+                  v-if="!isMessagingEdge(selection.service, selection.peer)"
+                  size="small"
+                  class="si-topo-btn--block"
+                  @click="goServiceTraces(selection.peer)"
+                >
                   查看被调方链路
                 </el-button>
                 <el-button
+                  v-if="!isMessagingEdge(selection.service, selection.peer)"
                   type="info"
                   plain
                   size="small"
@@ -393,6 +418,7 @@ import { useTheme } from '../composables/useTheme'
 import {
   buildTopologyOption,
   collectUpstreamPath,
+  isMessagingDependency,
   resolveTopologyClick,
   type ServiceHealthInfo
 } from '../utils/topologyGraph'
@@ -551,18 +577,27 @@ type DepRow = {
   targetService: string
   callCount?: number
   avgDuration?: number
+  edgeKind?: string
+  targetNodeKind?: string
+  messagingOperation?: string
 }
 
 const depColumns: SiColumn<DepRow>[] = [
   { key: 'source', label: '源服务' },
   { key: 'arrow', label: '', cellClass: 'si-topo-cell--center' },
-  { key: 'target', label: '目标服务' },
+  { key: 'target', label: '目标' },
+  {
+    key: 'kind',
+    label: '类型',
+    value: (row) => (isMessagingDependency(row) ? '消息' : '服务')
+  },
   { key: 'count', label: '调用次数', value: (row) => row.callCount ?? 0 },
   {
     key: 'avg',
     label: '平均耗时',
     value: (row) => formatMs(row.avgDuration || 0),
     cellClass: (row) => {
+      if (isMessagingDependency(row)) return ''
       const ms = Number(row.avgDuration) || 0
       if (ms > 1000) return 'si-topo-text--danger'
       if (ms > 500) return 'si-topo-text--warning'
@@ -572,7 +607,8 @@ const depColumns: SiColumn<DepRow>[] = [
   { key: 'action', label: '', stopRowClick: true }
 ]
 
-const depRowKey = (row: DepRow) => `${row.sourceService}-${row.targetService}`
+const depRowKey = (row: DepRow) =>
+  `${row.sourceService}-${row.targetService}-${row.edgeKind || 'service'}`
 
 /** 选中边时计算的上游路径（用于图高亮与表格弱标） */
 const upstreamPathForSelection = computed(() => {
@@ -732,6 +768,22 @@ const healthLevelClass = (level: string) => {
 
 const findEdge = (source: string, target: string) =>
   dependencies.value.find((d) => d.sourceService === source && d.targetService === target)
+
+const isMessagingNode = (name: string) =>
+  dependencies.value.some(
+    (d) => isMessagingDependency(d) && d.targetService === name
+  )
+
+const isMessagingEdge = (source: string, target: string) =>
+  isMessagingDependency(findEdge(source, target))
+
+const messagingEdgeOpLabel = (source: string, target: string) => {
+  const edge = findEdge(source, target)
+  if (!isMessagingDependency(edge)) return ''
+  if (edge?.messagingOperation === 'publish') return 'Rabbit 发布 → 交换机 / 路由'
+  if (edge?.messagingOperation === 'process') return 'Rabbit 消费 ← 队列'
+  return 'Rabbit 消息边'
+}
 
 const nodeCallCount = (name: string) => {
   let n = 0

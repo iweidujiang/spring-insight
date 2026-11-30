@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -310,7 +311,7 @@ class TraceListFilterTest {
     }
 
     @Test
-    void serviceDependencies_excludesRabbitRemoteEdges() {
+    void serviceDependencies_includesRabbitAsMessagingEdges() {
         long now = System.currentTimeMillis();
         TraceSpan http = span("sca-gateway", "t-rabbit", "GET /call-rabbit-roundtrip", true, now - 1_000, 200);
         http.setSpanKind("CLIENT");
@@ -321,18 +322,44 @@ class TraceListFilterTest {
         produce.setSpanKind("CLIENT");
         produce.setComponent("RABBITMQ");
         produce.setRemoteService("sca.demo.orders");
+        produce.setTags(Map.of("messaging.operation", "publish"));
 
         TraceSpan consume = span("sca-user", "t-rabbit", "RABBIT CONSUME sca.demo.orders.created", true, now - 800, 8);
         consume.setSpanKind("CONSUMER");
         consume.setComponent("RABBITMQ");
         consume.setRemoteService("sca.demo.orders.created");
+        consume.setTags(Map.of("messaging.operation", "process"));
 
         TraceSpanPersistenceService persistence = persistence(http, produce, consume);
         List<Map<String, Object>> deps = persistence.getServiceDependencies(24);
-        assertEquals(1, deps.size());
-        assertEquals("sca-gateway", deps.get(0).get("source_service"));
-        assertEquals("sca-order", deps.get(0).get("target_service"));
+        assertEquals(3, deps.size());
 
+        Map<String, Object> httpEdge = deps.stream()
+                .filter(d -> "sca-order".equals(d.get("target_service")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("sca-gateway", httpEdge.get("source_service"));
+        assertNull(httpEdge.get("edge_kind"));
+
+        Map<String, Object> produceEdge = deps.stream()
+                .filter(d -> "sca.demo.orders".equals(d.get("target_service")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("sca-order", produceEdge.get("source_service"));
+        assertEquals("messaging", produceEdge.get("edge_kind"));
+        assertEquals("messaging", produceEdge.get("target_node_kind"));
+        assertEquals("RABBITMQ", produceEdge.get("component"));
+        assertEquals("publish", produceEdge.get("messaging_operation"));
+
+        Map<String, Object> consumeEdge = deps.stream()
+                .filter(d -> "sca.demo.orders.created".equals(d.get("target_service")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("sca-user", consumeEdge.get("source_service"));
+        assertEquals("messaging", consumeEdge.get("edge_kind"));
+        assertEquals("process", consumeEdge.get("messaging_operation"));
+
+        // 仪表盘热边仍只保留业务服务调用
         Map<String, Object> window = persistence.summarizeWindow(now - 3_600_000L, now + 1_000L, 10);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> hotEdges = (List<Map<String, Object>>) window.get("hotEdges");

@@ -118,11 +118,19 @@ export function queryTooLargeDetail(error: unknown): {
 
 /** 后端 Map 使用 snake_case，统一转成前端 camelCase */
 function normalizeDependency(raw: any) {
+  const edgeKind = String(raw.edge_kind ?? raw.edgeKind ?? '').trim()
+  const targetNodeKind = String(raw.target_node_kind ?? raw.targetNodeKind ?? '').trim()
+  const component = String(raw.component ?? '').trim()
+  const messagingOperation = String(raw.messaging_operation ?? raw.messagingOperation ?? '').trim()
   return {
     sourceService: raw.source_service ?? raw.sourceService ?? '',
     targetService: raw.target_service ?? raw.targetService ?? '',
     callCount: Number(raw.call_count ?? raw.callCount ?? 0),
-    avgDuration: Number(raw.avg_duration ?? raw.avgDuration ?? 0)
+    avgDuration: Number(raw.avg_duration ?? raw.avgDuration ?? 0),
+    ...(edgeKind ? { edgeKind } : {}),
+    ...(targetNodeKind ? { targetNodeKind } : {}),
+    ...(component ? { component } : {}),
+    ...(messagingOperation ? { messagingOperation } : {})
   }
 }
 
