@@ -95,12 +95,19 @@ spring:
     jdbc-tracing-enabled: true          # 慢 SQL / 错误进「数据库」页
     # jdbc-slow-threshold-ms: 500
     # redis-tracing-enabled: true       # 慢命令 / 错误进「缓存」页
-    # rabbit-tracing-enabled: true      # Rabbit 生产/消费进链路瀑布
+    # rabbit-tracing-enabled: true      # Rabbit 生产/消费 → 链路瀑布、拓扑消息节点、「消息」页
     jvm-metrics:
       enabled: true                     # 服务详情看堆 / GC / 线程曲线
 ```
 
-完整联调可参考示例仓 [spring-insight-sca-demo](https://github.com/iweidujiang/spring-insight-sca-demo)（网关造数如 `/order/create`、`/call-jdbc-slow`、`/call-rabbit-roundtrip`）。
+完整联调可参考示例仓 [spring-insight-sca-demo](https://github.com/iweidujiang/spring-insight-sca-demo)：
+
+```bash
+# 网关造数（需 demo 已起 RabbitMQ；控制台看拓扑菱形节点与侧栏「消息」）
+curl "http://localhost:8080/call-rabbit-roundtrip"
+```
+
+其它常用造数：`/order/create`、`/call-jdbc-slow`、`/call-redis-mix`。详见该仓 README「Rabbit 追踪」一节。
 
 Spring Boot **2.7.x** 请使用 Boot2 坐标（`spring-insight-agent-starter-boot2` / `insight-agent-boot2`，版本同为 `0.8.0`），见 Central 与 [CHANGELOG](CHANGELOG.md) Agent 章节。
 
@@ -114,9 +121,9 @@ Spring Boot **2.7.x** 请使用 Boot2 坐标（`spring-insight-agent-starter-boo
 |------|------|
 | HTTP 采集 | Feign、WebClient、Gateway、RestTemplate、RestClient 等；跨服务透传 Trace |
 | 仪表盘 | KPI、时段摘要、健康 / 慢服务、库与缓存卡片、最近请求；无数据时有接入引导 |
-| 服务拓扑 | 依赖关系与健康分着色；可选环形 / 力导向 / 层次布局，可按调用量过滤弱边 |
+| 服务拓扑 | 依赖关系与健康分着色；可选环形 / 力导向 / 层次布局，可按调用量过滤弱边；Rabbit 目的地为菱形消息节点 |
 | 链路追踪 | 列表筛选、瀑布图（关键路径、SQL 预览、异常高亮）；可复制含筛选的分享链接；可对比两条 Trace、下载脱敏排障包 |
-| 数据库 / 缓存 | JDBC / Redis 追踪（默认关）；SQL 指纹聚合；缓存可按命令汇总；可与链路互相跳转 |
+| 数据库 / 缓存 / 消息 | JDBC / Redis / Rabbit 追踪（默认关）；SQL 指纹与缓存按命令汇总；侧栏「消息」看发布/消费；均可与链路互相跳转 |
 | 错误与告警 | 错误分析；告警历史；钉钉 / 飞书 / 企微 / 邮件 / Webhook，消息可带深链回控制台 |
 | 服务与 JVM | 服务列表 / 详情；在线 / 沉默（可合并心跳）；关于页可见推荐 Agent 版本；可选 JVM 运行时曲线 |
 | 体验 | 统一时间窗（近 N 小时或自定义起止）；亮 / 暗 / 跟随系统主题 |
