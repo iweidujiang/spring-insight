@@ -86,6 +86,61 @@
         </section>
       </div>
 
+      <el-card
+        v-if="diffRows.length"
+        class="si-compare__diff si-compare__align"
+        shadow="never"
+        aria-label="按操作对齐"
+      >
+        <template #header>
+          <div class="si-compare__diff-head">
+            <span class="si-compare__diff-title">按操作对齐</span>
+            <span class="si-compare__diff-hint">同一行是同一服务的同名操作。两条从左缘对齐，越长越慢；底色越暖表示 B 比 A 越慢</span>
+          </div>
+        </template>
+        <ul class="si-align">
+          <li
+            v-for="(row, index) in diffRows"
+            :key="diffRowKey(row, index)"
+            class="si-align__row"
+            :class="alignRowClass(row)"
+            :style="alignHeatStyle(row)"
+          >
+            <div class="si-align__label" :title="`${row.serviceName} ${row.operationName}`">
+              <span class="si-align__svc">{{ row.serviceName }}</span>
+              <span class="si-align__op">{{ row.operationName }}</span>
+            </div>
+            <div class="si-align__tracks">
+              <div class="si-align__track">
+                <span class="si-align__side">A</span>
+                <div class="si-align__rail">
+                  <div
+                    v-if="!row.onlyRight"
+                    class="si-align__bar si-align__bar--a"
+                    :style="{ width: alignBarWidth(row.leftMaxMs) }"
+                  />
+                  <span v-else class="si-align__missing">仅 B 有</span>
+                </div>
+                <span class="si-align__ms">{{ row.onlyRight ? '—' : formatDuration(row.leftMaxMs) }}</span>
+              </div>
+              <div class="si-align__track">
+                <span class="si-align__side si-align__side--b">B</span>
+                <div class="si-align__rail">
+                  <div
+                    v-if="!row.onlyLeft"
+                    class="si-align__bar si-align__bar--b"
+                    :style="{ width: alignBarWidth(row.rightMaxMs) }"
+                  />
+                  <span v-else class="si-align__missing">仅 A 有</span>
+                </div>
+                <span class="si-align__ms">{{ row.onlyLeft ? '—' : formatDuration(row.rightMaxMs) }}</span>
+              </div>
+            </div>
+            <span class="si-align__delta">{{ formatDelta(row.deltaMs, row) }}</span>
+          </li>
+        </ul>
+      </el-card>
+
       <el-card class="si-compare__diff" shadow="never" aria-label="操作耗时差分">
         <template #header>
           <div class="si-compare__diff-head">
@@ -366,6 +421,43 @@ const diffRowClass = (row: OpDiffRow) => {
   return ''
 }
 
+const alignScaleMs = computed(() => {
+  let max = 1
+  for (const row of diffRows.value) {
+    if (row.leftMaxMs > max) max = row.leftMaxMs
+    if (row.rightMaxMs > max) max = row.rightMaxMs
+  }
+  return max
+})
+
+const alignHeatMaxMs = computed(() => {
+  let max = 1
+  for (const row of diffRows.value) {
+    if (row.onlyLeft || row.onlyRight) continue
+    const abs = Math.abs(row.deltaMs)
+    if (abs > max) max = abs
+  }
+  return max
+})
+
+const alignBarWidth = (ms: number) => {
+  const pct = Math.max(0, Math.min(100, (ms / alignScaleMs.value) * 100))
+  return `${pct}%`
+}
+
+const alignRowClass = (row: OpDiffRow) => {
+  if (row.onlyLeft || row.onlyRight) return 'is-only'
+  if (row.deltaMs > 20) return 'is-slow'
+  if (row.deltaMs < -20) return 'is-fast'
+  return ''
+}
+
+const alignHeatStyle = (row: OpDiffRow) => {
+  if (row.onlyLeft || row.onlyRight || row.deltaMs === 0) return undefined
+  const t = Math.min(1, Math.abs(row.deltaMs) / alignHeatMaxMs.value)
+  return { '--si-align-heat': (0.14 + t * 0.5).toFixed(2) }
+}
+
 const load = async () => {
   const a = String(route.query.a || '').trim()
   const b = String(route.query.b || '').trim()
@@ -565,6 +657,137 @@ onMounted(async () => {
   box-shadow: var(--box-shadow);
   --el-card-border-color: var(--card-border);
   --el-card-bg-color: var(--card-bg);
+}
+
+.si-align {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 32rem;
+  overflow: auto;
+}
+
+.si-align__row {
+  display: grid;
+  grid-template-columns: minmax(140px, 32%) minmax(180px, 1fr) 4.6rem;
+  gap: 0.55rem;
+  align-items: center;
+  padding: 0.35rem 0.45rem;
+  border-radius: 6px;
+  background: var(--si-surface-2);
+}
+
+.si-align__row.is-slow {
+  background: color-mix(in srgb, var(--si-chart-palette-7) calc(var(--si-align-heat, 0.2) * 100%), var(--si-surface-2));
+}
+
+.si-align__row.is-fast {
+  background: color-mix(in srgb, var(--si-chart-palette-2) calc(var(--si-align-heat, 0.2) * 100%), var(--si-surface-2));
+}
+
+.si-align__label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+}
+
+.si-align__svc {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--si-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-align__op {
+  font-size: 0.82rem;
+  color: var(--si-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-align__tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  min-width: 0;
+}
+
+.si-align__track {
+  display: grid;
+  grid-template-columns: 1rem 1fr 3.4rem;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.si-align__side {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--si-brand);
+}
+
+.si-align__side--b {
+  color: var(--si-kind-client-color);
+}
+
+.si-align__rail {
+  position: relative;
+  height: 0.72rem;
+  border-radius: 3px;
+  background: var(--si-track-bg);
+  overflow: hidden;
+}
+
+.si-align__bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  border-radius: 3px;
+}
+
+.si-align__bar--a {
+  background: var(--si-brand);
+}
+
+.si-align__bar--b {
+  background: var(--si-kind-client-color);
+}
+
+.si-align__missing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding-left: 0.35rem;
+  font-size: 0.68rem;
+  color: var(--si-muted);
+}
+
+.si-align__ms,
+.si-align__delta {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--si-ink-soft);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.si-align__row.is-slow .si-align__delta {
+  color: var(--si-chart-palette-7);
+}
+
+.si-align__row.is-fast .si-align__delta {
+  color: var(--si-chart-palette-2);
 }
 
 .si-compare__diff-head {
