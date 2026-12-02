@@ -86,6 +86,25 @@
         </section>
       </div>
 
+      <div class="si-compare__diff-tools">
+        <label class="si-compare__min-delta" title="隐藏耗时差小于该值的操作">
+          <span>忽略小于</span>
+          <el-input-number
+            v-model="minDeltaMs"
+            size="small"
+            :min="0"
+            :max="60000"
+            :step="10"
+            controls-position="right"
+          />
+          <span>ms</span>
+        </label>
+        <span v-if="hiddenDiffCount" class="si-compare__diff-hint">已隐藏 {{ hiddenDiffCount }} 条</span>
+        <el-button size="small" :disabled="!leftSpans || !rightSpans" @click="downloadSummary">
+          <el-icon class="me-1"><Download /></el-icon>导出摘要
+        </el-button>
+      </div>
+
       <el-card
         v-if="diffRows.length"
         class="si-compare__diff si-compare__align"
@@ -160,7 +179,7 @@
           </div>
         </template>
         <div v-show="diffExpanded">
-          <div v-if="diffRows.length === 0" class="si-compare__diff-empty">无可对比操作</div>
+          <div v-if="diffRows.length === 0" class="si-compare__diff-empty">{{ diffEmptyText }}</div>
           <SiDataTable
             v-else
             class="si-compare__diff-table"
@@ -189,7 +208,7 @@
 <script setup lang="ts">
 import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Grid, Lightning, Sort, Refresh, ArrowDown, ArrowRight } from '@element-plus/icons-vue'
+import { ArrowLeft, Grid, Lightning, Sort, Refresh, ArrowDown, ArrowRight, Download } from '@element-plus/icons-vue'
 import { ApiService, type AiCompareResult } from '../services/ApiService'
 import AiExplainPanel from '../components/AiExplainPanel.vue'
 import SiAlert from '../components/SiAlert.vue'
@@ -198,8 +217,10 @@ import SiLoading from '../components/SiLoading.vue'
 import SiDataTable from '../components/SiDataTable.vue'
 import type { SiColumn } from '../components/siTable'
 import {
+  buildCompareSummaryExport,
   buildOpDurationDiff,
   buildTraceTimeline,
+  filterOpDiffByMinDelta,
   formatDuration,
   formatWaterfallOpLabel,
   normalizeSpanKind,
@@ -300,11 +321,36 @@ const aiStatus = ref({
   reason: ''
 })
 
+const COMPARE_MIN_DELTA_KEY = 'si.compare.minDeltaMs'
+
+const readMinDelta = () => {
+  try {
+    const n = Number(localStorage.getItem(COMPARE_MIN_DELTA_KEY))
+    if (!Number.isFinite(n) || n <= 0) return 0
+    return Math.min(60_000, Math.round(n))
+  } catch {
+    return 0
+  }
+}
+
+const minDeltaMs = ref(readMinDelta())
+const effectiveMinDelta = computed(() => {
+  const n = Number(minDeltaMs.value)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.min(60_000, Math.round(n))
+})
+
 const leftTimeline = computed(() => buildTraceTimeline(leftSpans.value || []))
 const rightTimeline = computed(() => buildTraceTimeline(rightSpans.value || []))
-const diffRows = computed(() =>
+const allDiffRows = computed(() =>
   buildOpDurationDiff(leftSpans.value || [], rightSpans.value || [], 40)
 )
+const diffRows = computed(() => filterOpDiffByMinDelta(allDiffRows.value, effectiveMinDelta.value))
+const hiddenDiffCount = computed(() => Math.max(0, allDiffRows.value.length - diffRows.value.length))
+const diffEmptyText = computed(() => {
+  if (allDiffRows.value.length === 0) return '无可对比操作'
+  return `没有耗时差达到 ${effectiveMinDelta.value} ms 的操作`
+})
 const canSwap = computed(() => !!(traceA.value && traceB.value && !loading.value))
 const canExplain = computed(
   () =>
@@ -375,6 +421,46 @@ const runCompareExplain = async () => {
   } finally {
     explaining.value = false
   }
+}
+
+watch(effectiveMinDelta, (ms) => {
+  try {
+    localStorage.setItem(COMPARE_MIN_DELTA_KEY, String(ms))
+  } catch {
+    /* 隐私模式等写不进去时仍可当次使用 */
+  }
+})
+
+const downloadSummary = () => {
+  if (!leftSpans.value || !rightSpans.value) return
+  const body = buildCompareSummaryExport({
+    traceA: {
+      traceId: traceA.value,
+      serviceCount: leftTimeline.value.serviceCount,
+      spanCount: leftTimeline.value.rows.length,
+      durationMs: Math.round(leftTimeline.value.totalDurationMs),
+      errorCount: leftTimeline.value.errorCount
+    },
+    traceB: {
+      traceId: traceB.value,
+      serviceCount: rightTimeline.value.serviceCount,
+      spanCount: rightTimeline.value.rows.length,
+      durationMs: Math.round(rightTimeline.value.totalDurationMs),
+      errorCount: rightTimeline.value.errorCount
+    },
+    ignoreBelowMs: effectiveMinDelta.value,
+    omittedCount: hiddenDiffCount.value,
+    rows: diffRows.value
+  })
+  const blob = new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
+  link.href = url
+  const fileId = (id: string) => String(id || 'trace').replace(/[^\w.-]+/g, '').slice(0, 10)
+  link.download = `insight-compare-${fileId(traceA.value)}-${fileId(traceB.value)}-${stamp}.json`
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 const formatDelta = (delta: number, row: OpDiffRow) => {
@@ -650,6 +736,26 @@ onMounted(async () => {
 :deep(.si-compare__diff-fast) { background: var(--si-success-row-bg); }
 :deep(.si-compare__diff-muted) { opacity: 0.85; }
 :deep(.si-compare__delta) { font-weight: 600; }
+
+.si-compare__diff-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.85rem;
+  margin: 0.15rem 0 0.85rem;
+}
+
+.si-compare__min-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--si-ink);
+}
+
+.si-compare__min-delta :deep(.el-input-number) {
+  width: 7.2rem;
+}
 
 .si-compare__diff {
   margin-top: 1rem;

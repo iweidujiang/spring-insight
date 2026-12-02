@@ -1,5 +1,7 @@
 /** 将扁平 Span 列表整理为瀑布图行（按开始时间排序，并计算相对偏移与树深度） */
 
+import { normalizeSqlFingerprint } from './sqlFingerprint'
+
 export interface TraceSpanLike {
   traceId?: string
   spanId?: string
@@ -359,4 +361,78 @@ export function buildOpDurationDiff(
   rows.sort((a, b) => Math.abs(b.deltaMs) - Math.abs(a.deltaMs))
   const max = Math.max(1, Math.min(limit, 100))
   return rows.length > max ? rows.slice(0, max) : rows
+}
+
+/**
+ * 丢掉耗时差小于阈值的操作。阈值为 0 时原样返回。
+ * 只出现在一侧时，差值就是该侧耗时。
+ */
+export function filterOpDiffByMinDelta(rows: OpDiffRow[], minDeltaMs: number): OpDiffRow[] {
+  const min = Number.isFinite(minDeltaMs) ? Math.max(0, minDeltaMs) : 0
+  if (min <= 0) return rows
+  return rows.filter((row) => Math.abs(row.deltaMs) >= min)
+}
+
+const SQL_HEAD = /^(select|insert|update|delete|merge|with|call)\b/i
+const QUERY_TAIL = /[?#].*$/
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi
+const LONG_HEX = /\b[0-9a-f]{32,}\b/gi
+
+/**
+ * 对比摘要里的操作名：去掉查询串、邮箱和长串十六进制，SQL 字面量收成指纹。
+ */
+export function redactCompareOperation(name: string | null | undefined): string {
+  let s = String(name || '').trim() || '(unknown)'
+  if (SQL_HEAD.test(s)) {
+    return normalizeSqlFingerprint(s) || '(sql)'
+  }
+  s = s.replace(QUERY_TAIL, '')
+  s = s.replace(EMAIL, '***')
+  s = s.replace(LONG_HEX, '***')
+  s = s.replace(/\s+/g, ' ').trim()
+  if (!s) return '(unknown)'
+  if (s.length > 180) return `${s.slice(0, 179)}…`
+  return s
+}
+
+/** 对比摘要一侧的规模，不含 Span 原文 */
+export interface CompareSummarySide {
+  traceId: string
+  serviceCount: number
+  spanCount: number
+  durationMs: number
+  errorCount: number
+}
+
+/**
+ * 可下载的对比摘要。只保留服务、脱敏后的操作名和耗时差，不带 Tags / SQL / 错误堆栈。
+ */
+export function buildCompareSummaryExport(input: {
+  traceA: CompareSummarySide
+  traceB: CompareSummarySide
+  ignoreBelowMs: number
+  omittedCount: number
+  rows: OpDiffRow[]
+}): Record<string, unknown> {
+  const ignore = Number.isFinite(input.ignoreBelowMs) ? Math.max(0, Math.round(input.ignoreBelowMs)) : 0
+  return {
+    kind: 'trace-compare-summary',
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    ignoreBelowMs: ignore,
+    omittedCount: Math.max(0, input.omittedCount || 0),
+    note: '操作名已去掉查询参数和 SQL 字面量，不含 Tags 与错误详情',
+    traceA: input.traceA,
+    traceB: input.traceB,
+    rows: (input.rows || []).map((row) => ({
+      service: row.serviceName,
+      operation: redactCompareOperation(row.operationName),
+      aMaxMs: row.onlyRight ? null : Math.round(row.leftMaxMs),
+      bMaxMs: row.onlyLeft ? null : Math.round(row.rightMaxMs),
+      deltaMs: Math.round(row.deltaMs),
+      aCount: row.leftCount,
+      bCount: row.rightCount,
+      presence: row.onlyLeft ? 'onlyA' : row.onlyRight ? 'onlyB' : 'both'
+    }))
+  }
 }
