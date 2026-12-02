@@ -361,7 +361,7 @@ public class TraceSpanPersistenceService {
 
     /**
      * 服务间依赖边汇总（拓扑用）。
-     * <p>不含 {@code component=JDBC}/{@code REDIS}。{@code RABBITMQ} 进拓扑，边带 {@code edge_kind=messaging}。</p>
+     * <p>不含 {@code component=JDBC}/{@code REDIS}/{@code RABBITMQ}：库 / 缓存 / 消息目的地不进服务拓扑。</p>
      *
      * @param lastHours 时间窗口；{@code <=0} 不限
      * @return 依赖边汇总
@@ -409,15 +409,6 @@ public class TraceSpanPersistenceService {
             if (lastMs > 0L) {
                 row.put("last_seen", Instant.ofEpochMilli(lastMs).truncatedTo(ChronoUnit.SECONDS).toString());
                 row.put("last_seen_epoch_ms", lastMs);
-            }
-            if (isMessagingComponentName(edge.component())) {
-                row.put("edge_kind", "messaging");
-                row.put("target_node_kind", "messaging");
-                row.put("component", "RABBITMQ");
-                String op = edge.messagingOperation();
-                if (op != null && !op.isBlank()) {
-                    row.put("messaging_operation", op.trim());
-                }
             }
             out.add(row);
         }
@@ -1602,7 +1593,7 @@ public class TraceSpanPersistenceService {
                 }
                 durationsByService.computeIfAbsent(name, x -> new ArrayList<>()).add(Math.max(0L, dur));
             }
-            // 仪表盘热边：不含库 / 缓存 / 消息目的地（消息边只在拓扑页展示）
+            // 仪表盘热边：不含库 / 缓存 / 消息目的地
             if (!isTopologyExcludedRemote(s) && !isMessagingComponent(s)) {
                 String remote = s.getRemoteService();
                 if (remote != null && !remote.isBlank()) {
@@ -2238,9 +2229,10 @@ public class TraceSpanPersistenceService {
     }
 
     /**
-     * 不进入服务拓扑的依赖（库、缓存等基础设施）。
+     * 不进入服务拓扑 / 热边的依赖（库、缓存、消息中间件目的地等基础设施）。
      * <p>
-     * {@code RABBITMQ} 不在此排除：拓扑以 {@code edge_kind=messaging} 区分消息目的地。
+     * Rabbit 的交换机 / 队列名会写在 {@code remoteService}，但不是业务服务节点，
+     * 与 JDBC / Redis 一样先从服务拓扑排除；消息观测页和链路瀑布再单独展示。
      * </p>
      *
      * @param s Span
@@ -2251,7 +2243,7 @@ public class TraceSpanPersistenceService {
     }
 
     /**
-     * 拓扑是否应排除该组件对应的远端边（库 / 缓存进专用页）。
+     * 拓扑是否应排除该组件对应的远端边（库 / 缓存 / 消息进专用页）。
      *
      * @param component 组件名
      * @return true 表示排除
@@ -2261,7 +2253,9 @@ public class TraceSpanPersistenceService {
             return false;
         }
         String n = component.trim();
-        return "JDBC".equalsIgnoreCase(n) || "REDIS".equalsIgnoreCase(n);
+        return "JDBC".equalsIgnoreCase(n)
+                || "REDIS".equalsIgnoreCase(n)
+                || "RABBITMQ".equalsIgnoreCase(n);
     }
 
     /**

@@ -67,7 +67,7 @@
           可改选实际发消息或收消息的服务，或选「全部服务」。
         </p>
         <p v-else class="si-msg-empty__hint">
-          请确认业务已启用 <code>rabbit-tracing-enabled</code> 并上报到 insight-server；拓扑图可见菱形消息节点。
+          请确认业务已启用 <code>rabbit-tracing-enabled</code> 并上报到 insight-server。生产与消费在本页和链路瀑布里查看，不进服务拓扑。
         </p>
         <el-button
           v-if="selectedService"

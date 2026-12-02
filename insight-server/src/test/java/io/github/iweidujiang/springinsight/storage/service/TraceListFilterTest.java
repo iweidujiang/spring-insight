@@ -377,7 +377,7 @@ class TraceListFilterTest {
     }
 
     @Test
-    void serviceDependencies_includesRabbitAsMessagingEdges() {
+    void serviceDependencies_excludesRabbitDestinationEdges() {
         long now = System.currentTimeMillis();
         TraceSpan http = span("sca-gateway", "t-rabbit", "GET /call-rabbit-roundtrip", true, now - 1_000, 200);
         http.setSpanKind("CLIENT");
@@ -398,34 +398,11 @@ class TraceListFilterTest {
 
         TraceSpanPersistenceService persistence = persistence(http, produce, consume);
         List<Map<String, Object>> deps = persistence.getServiceDependencies(24);
-        assertEquals(3, deps.size());
+        assertEquals(1, deps.size());
+        assertEquals("sca-gateway", deps.get(0).get("source_service"));
+        assertEquals("sca-order", deps.get(0).get("target_service"));
+        assertNull(deps.get(0).get("edge_kind"));
 
-        Map<String, Object> httpEdge = deps.stream()
-                .filter(d -> "sca-order".equals(d.get("target_service")))
-                .findFirst()
-                .orElseThrow();
-        assertEquals("sca-gateway", httpEdge.get("source_service"));
-        assertNull(httpEdge.get("edge_kind"));
-
-        Map<String, Object> produceEdge = deps.stream()
-                .filter(d -> "sca.demo.orders".equals(d.get("target_service")))
-                .findFirst()
-                .orElseThrow();
-        assertEquals("sca-order", produceEdge.get("source_service"));
-        assertEquals("messaging", produceEdge.get("edge_kind"));
-        assertEquals("messaging", produceEdge.get("target_node_kind"));
-        assertEquals("RABBITMQ", produceEdge.get("component"));
-        assertEquals("publish", produceEdge.get("messaging_operation"));
-
-        Map<String, Object> consumeEdge = deps.stream()
-                .filter(d -> "sca.demo.orders.created".equals(d.get("target_service")))
-                .findFirst()
-                .orElseThrow();
-        assertEquals("sca-user", consumeEdge.get("source_service"));
-        assertEquals("messaging", consumeEdge.get("edge_kind"));
-        assertEquals("process", consumeEdge.get("messaging_operation"));
-
-        // 仪表盘热边仍只保留业务服务调用
         Map<String, Object> window = persistence.summarizeWindow(now - 3_600_000L, now + 1_000L, 10);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> hotEdges = (List<Map<String, Object>>) window.get("hotEdges");
