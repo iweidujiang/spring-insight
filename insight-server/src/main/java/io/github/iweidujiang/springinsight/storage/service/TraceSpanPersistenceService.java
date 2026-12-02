@@ -187,12 +187,12 @@ public class TraceSpanPersistenceService {
             long minDurationMs, String pathPrefix) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
         long sinceTime = w.fromInclusiveMs();
-        int max = Math.max(1, Math.min(200, limit));
+        int max = Math.max(1, Math.min(2000, limit));
         // 大数据量走 SPI 分页聚合，避免复制全量快照
         if (isOverSnapshotBudget()) {
             List<TraceSummary> page = spanStore.listTraces(
                     sinceTime, serviceName, status, query, minDurationMs, pathPrefix,
-                    0, Math.min(200, max * 3), "time_desc");
+                    0, Math.min(2000, Math.max(max, max * 2)), "time_desc");
             List<Map<String, Object>> out = new ArrayList<>(page.size());
             for (TraceSummary row : page) {
                 if (!w.contains(row.startTime())) {

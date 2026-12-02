@@ -130,12 +130,12 @@ public class CollectorApiController {
         try {
             QueryWindow window = QueryWindow.resolve(hours, from, to);
             if (offset == null) {
-                int max = limit == null ? 100 : limit;
+                int max = limit == null ? 100 : Math.min(2000, Math.max(1, limit));
                 var traces = traceSpanPersistenceService.getRecentTraceSummaries(
                         window, max, service, status, q, minDurationMs, pathPrefix);
                 return ResponseEntity.ok(traces);
             }
-            int pageSize = limit == null ? 50 : Math.min(200, Math.max(1, limit));
+            int pageSize = limit == null ? 50 : Math.min(2000, Math.max(1, limit));
             int off = Math.max(0, offset);
             long since = window.fromInclusiveMs();
             var data = spanStore.listTraces(since, service, status, q, minDurationMs, pathPrefix, off, pageSize, sort);

@@ -89,10 +89,12 @@
             class="si-filter-bar__select"
             @change="onFilterChange"
           >
-            <el-option :value="20" label="20" />
             <el-option :value="50" label="50" />
             <el-option :value="100" label="100" />
             <el-option :value="200" label="200" />
+            <el-option :value="500" label="500" />
+            <el-option :value="1000" label="1000" />
+            <el-option :value="2000" label="2000" />
           </el-select>
         </div>
         <div class="si-filter-bar__field si-filter-bar__field--search">
@@ -161,6 +163,8 @@
           :columns="traceColumns"
           :row-key="traceRowKey"
           clickable
+          virtual
+          :estimated-row-height="46"
           :row-class="traceRowClass"
           :row-style="traceRowStyle"
           @row-click="onTraceRowClick"
@@ -522,9 +526,8 @@ const traceRowKey = (row: TraceRow, index: number) => `${row.traceId}-${index}`
 const traceRowClass = (row: TraceRow) =>
   isSelected(row.traceId) ? 'fade-in si-trace-row si-trace-row--selected' : 'fade-in si-trace-row'
 
-const traceRowStyle = (_row: TraceRow, index: number) => ({
-  animationDelay: `${Math.min(index, 20) * 0.03}s`
-})
+const traceRowStyle = (_row: TraceRow, index: number) =>
+  index < 24 ? { animationDelay: `${index * 0.03}s` } : undefined
 
 const onTraceRowClick = (row: TraceRow) => {
   viewTraceDetail(String(row.traceId || ''))
@@ -637,7 +640,8 @@ onUnmounted(() => {
   background: var(--si-hover-brand);
 }
 
-:deep(.si-trace-col-check) {
+:deep(.si-trace-col-check),
+:deep(th.si-trace-col-check) {
   width: 2.25rem;
 }
 

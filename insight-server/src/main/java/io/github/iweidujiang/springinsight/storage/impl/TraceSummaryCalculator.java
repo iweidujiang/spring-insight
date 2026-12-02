@@ -131,7 +131,7 @@ public final class TraceSummaryCalculator {
         List<TraceSummary> sorted = new ArrayList<>(rows == null ? List.of() : rows);
         sorted.sort(comparator(sort));
         int off = Math.max(0, offset);
-        int lim = Math.min(200, Math.max(1, limit));
+        int lim = Math.min(2000, Math.max(1, limit));
         if (off >= sorted.size()) {
             return List.of();
         }

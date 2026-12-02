@@ -488,7 +488,7 @@ public class SqliteSpanStore implements SpanStore {
                                                long minDurationMs, int offset, int limit, String sort) {
         String filter = service == null ? "" : service.trim();
         int off = Math.max(0, offset);
-        int lim = Math.min(200, Math.max(1, limit));
+        int lim = Math.min(2000, Math.max(1, limit));
         String sql = "SELECT trace_id, start_time, duration_ms, span_count, service_count, has_error FROM ("
                 + groupedTraceSql(filter, status) + ") grouped ORDER BY " + orderBy(sort) + " LIMIT ? OFFSET ?";
         List<TraceSummary> rows = new ArrayList<>();

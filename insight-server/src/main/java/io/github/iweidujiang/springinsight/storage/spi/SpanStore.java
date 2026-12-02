@@ -103,7 +103,7 @@ public interface SpanStore {
      * @param minDurationMs 链路耗时下限
      * @param pathPrefix    根操作路径前缀
      * @param offset        跳过的链路数
-     * @param limit         本页条数，最大 200
+     * @param limit         本页条数，最大 2000
      * @param sort          排序；无法识别时按开始时间降序
      * @return 当前页
      */
