@@ -6,19 +6,61 @@
           <el-icon class="me-2"><Share /></el-icon>链路详情
         </h2>
         <p class="page-description si-trace-detail__desc">
-          Trace ID：<code class="text-cyan">{{ traceId }}</code>
+          Trace ID：
+          <button
+            type="button"
+            class="si-trace-detail__id"
+            title="点击复制 Trace ID，可在业务日志中搜索"
+            aria-label="复制 Trace ID"
+            @click="copyTraceId"
+          >
+            <code class="text-cyan">{{ traceId }}</code>
+          </button>
           <el-button
             link
             type="primary"
             size="small"
             class="si-trace-detail__copy-btn"
-            title="复制"
+            title="复制 Trace ID，可在业务日志中搜索"
             aria-label="复制 Trace ID"
             @click="copyTraceId"
           >
             <el-icon><CopyDocument /></el-icon>
           </el-button>
         </p>
+        <div class="si-trace-detail__log-tip">
+          <p class="si-trace-detail__log-tip-text">
+            复制后可到业务日志里搜索同一条请求。
+            <button
+              type="button"
+              class="si-trace-detail__log-toggle"
+              :aria-expanded="logHelpOpen"
+              @click="logHelpOpen = !logHelpOpen"
+            >
+              {{ logHelpOpen ? '收起接入说明' : '如何写入日志？' }}
+            </button>
+          </p>
+          <div v-if="logHelpOpen" class="si-trace-detail__log-help" role="region" aria-label="如何把 Trace ID 写入日志">
+            <p>
+              Agent 不会自动往日志里塞 Trace ID。需要在业务侧把当前 Trace ID 放进日志上下文，并在日志格式里输出它；
+              写完后用上方复制的 ID 搜索即可对上控制台。
+            </p>
+            <div class="si-trace-detail__log-block">
+              <div class="si-trace-detail__log-block-head">
+                <strong>Java（Filter / 拦截器）</strong>
+                <el-button link type="primary" size="small" @click="copyMdcSnippet">复制</el-button>
+              </div>
+              <pre class="si-trace-detail__log-code"><code>{{ mdcSnippet }}</code></pre>
+            </div>
+            <div class="si-trace-detail__log-block">
+              <div class="si-trace-detail__log-block-head">
+                <strong>Logback pattern</strong>
+                <el-button link type="primary" size="small" @click="copyLogbackPattern">复制</el-button>
+              </div>
+              <pre class="si-trace-detail__log-code"><code>{{ logbackPattern }}</code></pre>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="si-page__toolbar">
         <el-button
@@ -389,6 +431,8 @@ const loading = ref(true)
 const selectedSpanId = ref<string | null>(null)
 /** 侧栏 Tab：概要 / Tags / 排障提示 */
 const asideTab = ref<'summary' | 'tags' | 'hints'>('summary')
+/** 是否展开「如何写入日志」说明（默认收起，避免打扰排障主流程） */
+const logHelpOpen = ref(false)
 const copyHint = ref('')
 const explainHint = ref('')
 const loadError = ref('')
@@ -397,6 +441,19 @@ const explainResult = ref<AiExplainResult | null>(null)
 const explainMeta = ref('')
 const explaining = ref(false)
 const exportingPack = ref(false)
+
+const mdcSnippet = `import org.slf4j.MDC;
+import io.github.iweidujiang.springinsight.agent.context.TraceContext;
+
+TraceContext.currentTraceId().ifPresent(id -> MDC.put("traceId", id));
+try {
+  // …业务逻辑…
+} finally {
+  MDC.remove("traceId");
+}`
+
+const logbackPattern =
+  '%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [traceId=%X{traceId}] - %msg%n'
 const aiStatus = ref({
   enabled: false,
   invokeReady: false,
@@ -672,17 +729,39 @@ const jumpError = (dir: 1 | -1) => {
   waterfallEl.value?.focus({ preventScroll: true })
 }
 
+const flashCopyHint = (text: string, ms = 2500) => {
+  copyHint.value = text
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = window.setTimeout(() => {
+    copyHint.value = ''
+  }, ms)
+}
+
 const copyTraceId = async () => {
   if (!traceId.value) return
   try {
     await navigator.clipboard.writeText(traceId.value)
-    copyHint.value = `已复制 Trace ID：${traceId.value}`
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = window.setTimeout(() => {
-      copyHint.value = ''
-    }, 2000)
+    flashCopyHint(`已复制 Trace ID：${traceId.value}（可在业务日志中搜索）`)
   } catch {
-    copyHint.value = '复制失败'
+    flashCopyHint('复制失败，请手动选择 Trace ID')
+  }
+}
+
+const copyMdcSnippet = async () => {
+  try {
+    await navigator.clipboard.writeText(mdcSnippet)
+    flashCopyHint('已复制 Java 片段')
+  } catch {
+    flashCopyHint('复制失败，请手动选择代码')
+  }
+}
+
+const copyLogbackPattern = async () => {
+  try {
+    await navigator.clipboard.writeText(logbackPattern)
+    flashCopyHint('已复制 logback pattern')
+  } catch {
+    flashCopyHint('复制失败，请手动选择代码')
   }
 }
 
@@ -919,9 +998,100 @@ onMounted(async () => {
   max-width: 90vw;
 }
 
+.si-trace-detail__id {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  vertical-align: baseline;
+}
+
+.si-trace-detail__id:hover code,
+.si-trace-detail__id:focus-visible code {
+  text-decoration: underline;
+}
+
 .si-trace-detail__copy-btn {
   margin-left: 0.5rem;
   vertical-align: baseline;
+}
+
+.si-trace-detail__log-tip {
+  margin: 0.4rem 0 0;
+  max-width: min(42rem, 90vw);
+}
+
+.si-trace-detail__log-tip-text {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--si-muted);
+}
+
+.si-trace-detail__log-toggle {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--si-brand);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.si-trace-detail__log-toggle:hover {
+  text-decoration: underline;
+}
+
+.si-trace-detail__log-help {
+  margin-top: 0.55rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--si-table-cell-border);
+  background: var(--si-surface-2, #F8FAFC);
+}
+
+.si-trace-detail__log-help > p {
+  margin: 0 0 0.65rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--si-ink-soft);
+}
+
+.si-trace-detail__log-block + .si-trace-detail__log-block {
+  margin-top: 0.55rem;
+}
+
+.si-trace-detail__log-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+}
+
+.si-trace-detail__log-block-head strong {
+  font-size: 0.78rem;
+  color: var(--si-ink);
+}
+
+.si-trace-detail__log-code {
+  margin: 0;
+  padding: 0.55rem 0.65rem;
+  border-radius: 6px;
+  background: var(--si-surface-3, #F1F5F9);
+  overflow-x: auto;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.si-trace-detail__log-code code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  white-space: pre;
+  color: var(--si-ink);
 }
 
 .si-trace-empty-hint {
