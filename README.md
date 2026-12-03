@@ -85,9 +85,7 @@ spring:
     server-url: http://localhost:9966
 ```
 
-造几笔跨服务调用，等几秒后刷新控制台即可。
-
-**与业务日志关联（可选）**：Agent 不会自动往日志写 Trace ID。可在 Filter / 拦截器里用 `TraceContext.currentTraceId()` 写入 SLF4J MDC，并在 logback pattern 中输出 `%X{traceId}`。控制台链路详情可复制 Trace ID，并在「如何写入日志？」里展开可复制示例。
+造几笔跨服务调用，等几秒后刷新控制台即可。链路详情页可一键复制 Trace ID。
 
 **可选能力（默认关闭）**
 
