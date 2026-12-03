@@ -5,7 +5,17 @@ const HOURS_KEY = 'si.ui.hours'
 const WINDOW_KEY = 'si.ui.window'
 const SERVICE_KEY = 'si.ui.service'
 
-const OBSERVATION_PATHS = new Set(['/', '/topology', '/traces', '/jdbc', '/redis', '/messaging', '/error-analysis', '/services'])
+const OBSERVATION_PATHS = new Set([
+  '/',
+  '/topology',
+  '/traces',
+  '/jdbc',
+  '/redis',
+  '/messaging',
+  '/error-analysis',
+  '/services',
+  '/alerts'
+])
 
 /** 滚动近 N 小时，或绝对起止（epoch ms，半开 [from, to)） */
 export type ObservationWindow =
@@ -203,7 +213,7 @@ export function buildNavLocation(path: string): RouteLocationRaw {
   const patch: Record<string, string | null> = {}
   const window = readStoredWindow()
   if (window) Object.assign(patch, windowQueryPatch(window))
-  if (path === '/traces' || path === '/topology') {
+  if (path === '/traces' || path === '/topology' || path === '/alerts') {
     const service = readStoredService()
     if (service) patch.service = service
   }

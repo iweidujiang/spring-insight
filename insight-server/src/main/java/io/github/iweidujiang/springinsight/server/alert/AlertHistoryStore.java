@@ -111,17 +111,66 @@ public class AlertHistoryStore {
      * @return 副本列表
      */
     public List<Map<String, Object>> recent(int limit) {
+        return query(null, null, 0L, 0L, limit);
+    }
+
+    /**
+     * 按服务 / 事件类型 / 时间窗筛选历史（新在前）。
+     * <p>时间按事件 {@code atEpochMs}；{@code fromInclusiveMs}/{@code toExclusiveMs} 为 0 表示该侧不限。</p>
+     *
+     * @param serviceName      服务名；空则不过滤
+     * @param event            {@link #EVENT_FIRE} / {@link #EVENT_RECOVER} / {@link #EVENT_ESCALATE}；空则不过滤
+     * @param fromInclusiveMs  起始（含）；0 不限
+     * @param toExclusiveMs    结束（不含）；0 不限
+     * @param limit            条数上限
+     * @return 副本列表
+     */
+    public List<Map<String, Object>> query(String serviceName,
+                                           String event,
+                                           long fromInclusiveMs,
+                                           long toExclusiveMs,
+                                           int limit) {
         int max = Math.max(1, Math.min(limit, MAX_EVENTS));
+        String svc = serviceName == null ? "" : serviceName.trim();
+        String ev = event == null ? "" : event.trim().toLowerCase();
+        long from = Math.max(0L, fromInclusiveMs);
+        long to = Math.max(0L, toExclusiveMs);
         synchronized (events) {
             List<Map<String, Object>> out = new ArrayList<>(Math.min(max, events.size()));
-            int i = 0;
             for (Map<String, Object> row : events) {
-                if (i++ >= max) {
-                    break;
+                if (!svc.isEmpty() && !svc.equals(String.valueOf(row.getOrDefault("serviceName", "")))) {
+                    continue;
+                }
+                if (!ev.isEmpty() && !ev.equals(String.valueOf(row.getOrDefault("event", "")).toLowerCase())) {
+                    continue;
+                }
+                long at = toEpochMs(row.get("atEpochMs"));
+                if (from > 0L && at < from) {
+                    continue;
+                }
+                if (to > 0L && at >= to) {
+                    continue;
                 }
                 out.add(new LinkedHashMap<>(row));
+                if (out.size() >= max) {
+                    break;
+                }
             }
             return out;
+        }
+    }
+
+    private static long toEpochMs(Object raw) {
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        if (raw == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(raw).trim());
+        } catch (NumberFormatException ignored) {
+            return 0L;
         }
     }
 

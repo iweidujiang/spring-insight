@@ -2,15 +2,37 @@
   <div class="si-page fade-in si-alerts-page">
     <SiPageHeader title="告警历史" icon="Bell">
       <template #description>
-        最近触发、恢复与升级记录（进程内保留，重启后清空）。可点击打开已筛好的错误链路或服务详情。
+        最近触发、恢复与升级记录（进程内保留，重启后清空）。可按服务、时间窗与事件类型筛选；地址栏可分享。
       </template>
-      <div class="si-alerts__actions">
-        <el-button size="small" :loading="loading" @click="load">
-          <el-icon v-if="!loading" class="me-1"><Refresh /></el-icon>
-          刷新
-        </el-button>
+      <SiFilterBar
+        v-model:service="selectedService"
+        v-model:window="observationWindow"
+        :services="serviceNames"
+        :loading="loading"
+        service-id="alert-filter-service"
+        hours-id="alert-filter-hours"
+        @service-change="onFilterChange"
+        @window-change="onFilterChange"
+        @refresh="load"
+      >
+        <template #leading>
+          <label class="visually-hidden" for="alert-filter-event">事件类型</label>
+          <el-select
+            id="alert-filter-event"
+            v-model="eventFilter"
+            class="si-alerts__event-select"
+            size="small"
+            aria-label="事件类型"
+            @change="onFilterChange"
+          >
+            <el-option label="全部事件" value="all" />
+            <el-option label="触发" value="fire" />
+            <el-option label="恢复" value="recover" />
+            <el-option label="升级" value="escalate" />
+          </el-select>
+        </template>
         <el-button size="small" @click="goSettings">告警设置</el-button>
-      </div>
+      </SiFilterBar>
     </SiPageHeader>
 
     <SiAlert v-if="loadError" tone="danger" class="si-alerts__alert">{{ loadError }}</SiAlert>
@@ -18,9 +40,10 @@
 
     <template v-else>
       <SiEmpty v-if="rows.length === 0" :icon="Bell">
-        <p class="si-alerts__empty-text">暂无告警历史</p>
-        <p class="si-alerts__empty-hint">开启告警并触发阈值后，推送成功与恢复事件会出现在此。</p>
-        <el-button type="primary" plain size="small" @click="goSettings">去设置告警</el-button>
+        <p class="si-alerts__empty-text">{{ emptyTitle }}</p>
+        <p class="si-alerts__empty-hint">{{ emptyHint }}</p>
+        <el-button v-if="hasActiveFilters" size="small" @click="resetFilters">重置筛选</el-button>
+        <el-button v-else type="primary" plain size="small" @click="goSettings">去设置告警</el-button>
       </SiEmpty>
 
       <section v-else class="si-alerts__panel" aria-label="告警历史">
@@ -61,17 +84,27 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { Bell, Refresh } from '@element-plus/icons-vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Bell } from '@element-plus/icons-vue'
 import { ApiService } from '../services/ApiService'
 import SiAlert from '../components/SiAlert.vue'
 import SiDataTable from '../components/SiDataTable.vue'
 import SiEmpty from '../components/SiEmpty.vue'
+import SiFilterBar from '../components/SiFilterBar.vue'
 import SiLoading from '../components/SiLoading.vue'
 import SiPageHeader from '../components/SiPageHeader.vue'
 import SiStatusBadge from '../components/SiStatusBadge.vue'
 import type { SiColumn } from '../components/siTable'
+import {
+  mergeQuery,
+  persistService,
+  persistWindow,
+  resolveService,
+  resolveWindow,
+  windowQueryPatch,
+  type ObservationWindow
+} from '../utils/insightQuery'
 import { loadFailedMessage } from '../utils/timeRange'
 
 type AlertHistoryRow = {
@@ -91,10 +124,33 @@ type AlertHistoryRow = {
   servicePath?: string | null
 }
 
+type EventFilter = 'all' | 'fire' | 'recover' | 'escalate'
+
+const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
 const loadError = ref('')
 const rows = ref<AlertHistoryRow[]>([])
+const serviceNames = ref<string[]>([])
+const selectedService = ref('')
+const observationWindow = ref<ObservationWindow>({ kind: 'rolling', hours: 24 })
+const eventFilter = ref<EventFilter>('all')
+let syncingFromRoute = false
+
+const hasActiveFilters = computed(() => {
+  if (selectedService.value.trim()) return true
+  if (eventFilter.value !== 'all') return true
+  if (observationWindow.value.kind === 'absolute') return true
+  return observationWindow.value.kind === 'rolling' && observationWindow.value.hours !== 24
+})
+
+const emptyTitle = computed(() => (hasActiveFilters.value ? '没有匹配的告警记录' : '暂无告警历史'))
+
+const emptyHint = computed(() =>
+  hasActiveFilters.value
+    ? '可放宽服务、事件类型或时间范围后再试。'
+    : '开启告警并触发阈值后，推送成功与恢复事件会出现在此。'
+)
 
 const eventLabel = (event: string) => {
   switch (String(event || '').toLowerCase()) {
@@ -230,11 +286,55 @@ const goPrimary = (row: AlertHistoryRow) => {
   goService(row)
 }
 
+const buildShareQuery = () =>
+  mergeQuery({}, {
+    ...windowQueryPatch(observationWindow.value),
+    service: selectedService.value || null,
+    event: eventFilter.value !== 'all' ? eventFilter.value : null
+  })
+
+const syncQueryToRoute = () => {
+  persistWindow(observationWindow.value)
+  persistService(selectedService.value)
+  void router.replace({
+    path: '/alerts',
+    query: buildShareQuery()
+  })
+}
+
+const applyRouteQuery = () => {
+  syncingFromRoute = true
+  const q = route.query
+  observationWindow.value = resolveWindow(q, 24)
+  selectedService.value = 'service' in q
+    ? (typeof q.service === 'string' ? q.service : '')
+    : resolveService(q)
+  const eventRaw = typeof q.event === 'string' ? q.event.trim().toLowerCase() : ''
+  if (eventRaw === 'fire' || eventRaw === 'recover' || eventRaw === 'escalate') {
+    eventFilter.value = eventRaw
+  } else {
+    eventFilter.value = 'all'
+  }
+  persistWindow(observationWindow.value)
+  persistService(selectedService.value)
+  syncingFromRoute = false
+}
+
 const load = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    rows.value = await ApiService.getAlertHistory(100)
+    const [history, services] = await Promise.all([
+      ApiService.getAlertHistory({
+        limit: 100,
+        service: selectedService.value || undefined,
+        event: eventFilter.value,
+        window: observationWindow.value
+      }),
+      ApiService.getServiceNames()
+    ])
+    rows.value = history
+    serviceNames.value = Array.isArray(services) ? services.filter(Boolean) : []
   } catch {
     loadError.value = loadFailedMessage('告警历史')
     rows.value = []
@@ -243,17 +343,41 @@ const load = async () => {
   }
 }
 
-onMounted(() => {
-  load()
+const onFilterChange = async () => {
+  if (!syncingFromRoute) syncQueryToRoute()
+  await load()
+}
+
+const resetFilters = async () => {
+  selectedService.value = ''
+  eventFilter.value = 'all'
+  observationWindow.value = { kind: 'rolling', hours: 24 }
+  await onFilterChange()
+}
+
+onMounted(async () => {
+  applyRouteQuery()
+  await load()
 })
+
+watch(
+  () => route.query,
+  async () => {
+    if (route.path !== '/alerts') return
+    applyRouteQuery()
+    await load()
+  }
+)
 </script>
 
 <style scoped>
-.si-alerts__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
+.si-alerts__event-select {
+  width: auto;
+  min-width: 7rem;
+}
+
+.si-alerts__event-select :deep(.el-select__wrapper) {
+  min-width: 7rem;
 }
 
 .si-alerts__alert {

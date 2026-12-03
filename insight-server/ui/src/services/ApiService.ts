@@ -273,9 +273,15 @@ export class ApiService {
   }
 
   /**
-   * 告警历史（触发 / 恢复 / 升级）；旧 Server 无接口时返回空。
+   * 告警历史（触发 / 恢复 / 升级）；可按服务 / 事件 / 时间窗筛选。旧 Server 无接口时返回空。
    */
-  static async getAlertHistory(limit: number = 50): Promise<
+  static async getAlertHistory(params: {
+    limit?: number
+    service?: string
+    event?: string
+    window?: ObservationWindow
+    hours?: number
+  } = {}): Promise<
     Array<{
       id: string
       event: string
@@ -294,7 +300,14 @@ export class ApiService {
     }>
   > {
     try {
-      const body = await request<{ items?: any[] }>(`/alert/history?limit=${limit}`)
+      const qs = new URLSearchParams()
+      qs.set('limit', String(params.limit && params.limit > 0 ? params.limit : 100))
+      appendWindowParams(qs, params.window ?? params.hours, 24)
+      const service = String(params.service || '').trim()
+      if (service) qs.set('service', service)
+      const event = String(params.event || '').trim().toLowerCase()
+      if (event && event !== 'all') qs.set('event', event)
+      const body = await request<{ items?: any[] }>(`/alert/history?${qs.toString()}`)
       return (Array.isArray(body?.items) ? body.items : []).map((raw) => ({
         id: String(raw?.id ?? `${raw?.atEpochMs ?? ''}-${raw?.serviceName ?? ''}-${raw?.event ?? ''}`),
         event: String(raw?.event ?? ''),
