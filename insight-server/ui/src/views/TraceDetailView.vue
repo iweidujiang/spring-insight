@@ -219,57 +219,84 @@
               <h3 class="trace-aside__title"><el-icon class="me-2"><InfoFilled /></el-icon>选中 Span</h3>
 
               <template v-if="selected">
-                <dl class="trace-selected">
-                  <div><dt>服务</dt><dd>{{ selected.serviceName || '-' }}</dd></div>
-                  <div><dt>操作</dt><dd>{{ selected.operationName || '-' }}</dd></div>
-                  <div><dt>类型</dt><dd>{{ selected.spanKind || '-' }}</dd></div>
-                  <div><dt>组件</dt><dd>{{ selected.component || '-' }}</dd></div>
-                  <div><dt>端点</dt><dd>{{ selected.endpoint || '-' }}</dd></div>
-                  <div><dt>耗时</dt><dd>{{ formatDuration(Number(selected.durationMs) || 0) }}</dd></div>
-                  <div><dt>状态</dt><dd>{{ selected.statusCode || '-' }}</dd></div>
-                  <div><dt>远端</dt><dd>{{ remoteLabel(selected) }}</dd></div>
-                  <div v-if="selectedSql"><dt>SQL</dt><dd class="trace-selected__sql">{{ selectedSql }}</dd></div>
-                  <div v-if="selectedMessagingDestination">
-                    <dt>目的地</dt>
-                    <dd>{{ selectedMessagingDestination }}</dd>
-                  </div>
-                  <div v-if="selectedMessagingOperation">
-                    <dt>消息操作</dt>
-                    <dd>{{ selectedMessagingOperation }}</dd>
-                  </div>
-                  <div><dt>spanId</dt><dd><code>{{ selected.spanId }}</code></dd></div>
-                  <div><dt>parent</dt><dd><code>{{ selected.parentSpanId || '(root)' }}</code></dd></div>
-                </dl>
+                <el-tabs v-model="asideTab" class="trace-aside__tabs">
+                  <el-tab-pane label="概要" name="summary">
+                    <dl class="trace-selected">
+                      <div><dt>服务</dt><dd>{{ selected.serviceName || '-' }}</dd></div>
+                      <div><dt>操作</dt><dd>{{ selected.operationName || '-' }}</dd></div>
+                      <div><dt>类型</dt><dd>{{ selected.spanKind || '-' }}</dd></div>
+                      <div><dt>组件</dt><dd>{{ selected.component || '-' }}</dd></div>
+                      <div><dt>端点</dt><dd>{{ selected.endpoint || '-' }}</dd></div>
+                      <div><dt>耗时</dt><dd>{{ formatDuration(Number(selected.durationMs) || 0) }}</dd></div>
+                      <div><dt>状态</dt><dd>{{ selected.statusCode || '-' }}</dd></div>
+                      <div><dt>远端</dt><dd>{{ remoteLabel(selected) }}</dd></div>
+                      <div v-if="selectedSql"><dt>SQL</dt><dd class="trace-selected__sql">{{ selectedSql }}</dd></div>
+                      <div v-if="selectedMessagingDestination">
+                        <dt>目的地</dt>
+                        <dd>{{ selectedMessagingDestination }}</dd>
+                      </div>
+                      <div v-if="selectedMessagingOperation">
+                        <dt>消息操作</dt>
+                        <dd>{{ selectedMessagingOperation }}</dd>
+                      </div>
+                      <div><dt>spanId</dt><dd><code>{{ selected.spanId }}</code></dd></div>
+                      <div><dt>parent</dt><dd><code>{{ selected.parentSpanId || '(root)' }}</code></dd></div>
+                    </dl>
 
-                <div v-if="selectedSql || selectedMessagingDestination" class="trace-aside__actions">
-                  <el-button v-if="selectedSql" type="primary" plain size="small" @click="goSimilarSql">
-                    <el-icon class="me-1"><Coin /></el-icon>同类 SQL
-                  </el-button>
-                  <el-button
-                    v-if="selectedMessagingDestination"
-                    type="primary"
-                    plain
-                    size="small"
-                    @click="goSimilarMessaging"
-                  >
-                    <el-icon class="me-1"><Message /></el-icon>同类消息
-                  </el-button>
-                </div>
+                    <div v-if="selectedSql || selectedMessagingDestination" class="trace-aside__actions">
+                      <el-button v-if="selectedSql" type="primary" plain size="small" @click="goSimilarSql">
+                        <el-icon class="me-1"><Coin /></el-icon>同类 SQL
+                      </el-button>
+                      <el-button
+                        v-if="selectedMessagingDestination"
+                        type="primary"
+                        plain
+                        size="small"
+                        @click="goSimilarMessaging"
+                      >
+                        <el-icon class="me-1"><Message /></el-icon>同类消息
+                      </el-button>
+                    </div>
+                  </el-tab-pane>
 
-                <div v-if="selected.errorCode || selected.errorMessage" class="trace-error-box">
-                  <div class="trace-error-box__title"><el-icon class="me-1"><WarningFilled /></el-icon>错误信息</div>
-                  <div v-if="selected.errorCode"><strong>errorCode</strong>：{{ selected.errorCode }}</div>
-                  <div v-if="selected.errorMessage" class="si-trace-error-msg">{{ selected.errorMessage }}</div>
-                </div>
+                  <el-tab-pane name="tags">
+                    <template #label>
+                      <span>Tags<span v-if="tagEntries.length" class="trace-aside__tab-count">{{ tagEntries.length }}</span></span>
+                    </template>
+                    <div v-if="tagEntries.length" class="trace-aside__tags">
+                      <div class="trace-tags">
+                        <span v-for="[k, v] in tagEntries" :key="k" class="trace-tag">
+                          <em>{{ k }}</em>{{ v }}
+                        </span>
+                      </div>
+                    </div>
+                    <p v-else class="trace-aside__empty">这个 Span 没有额外 Tags</p>
+                  </el-tab-pane>
 
-                <div v-if="tagEntries.length" class="trace-aside__tags">
-                  <div class="trace-tags-title">Tags</div>
-                  <div class="trace-tags">
-                    <span v-for="[k, v] in tagEntries" :key="k" class="trace-tag">
-                      <em>{{ k }}</em>{{ v }}
-                    </span>
-                  </div>
-                </div>
+                  <el-tab-pane name="hints">
+                    <template #label>
+                      <span>
+                        排障提示
+                        <span v-if="troubleshootHints.length" class="trace-aside__tab-count">{{ troubleshootHints.length }}</span>
+                      </span>
+                    </template>
+                    <div
+                      v-if="selected.errorCode || selected.errorMessage"
+                      class="trace-error-box"
+                    >
+                      <div class="trace-error-box__title"><el-icon class="me-1"><WarningFilled /></el-icon>错误信息</div>
+                      <div v-if="selected.errorCode"><strong>errorCode</strong>：{{ selected.errorCode }}</div>
+                      <div v-if="selected.errorMessage" class="si-trace-error-msg">{{ selected.errorMessage }}</div>
+                    </div>
+                    <ul v-if="troubleshootHints.length" class="trace-hints">
+                      <li v-for="(hint, index) in troubleshootHints" :key="index" class="trace-hints__item">
+                        <strong>{{ hint.title }}</strong>
+                        <p>{{ hint.detail }}</p>
+                      </li>
+                    </ul>
+                    <p v-else class="trace-aside__empty">暂无突出排障线索，可先看概要或 Tags</p>
+                  </el-tab-pane>
+                </el-tabs>
               </template>
 
               <p v-else class="trace-aside__empty">点击瀑布行查看详情</p>
@@ -360,6 +387,8 @@ const traceId = ref('')
 const spans = ref<TraceSpanLike[]>([])
 const loading = ref(true)
 const selectedSpanId = ref<string | null>(null)
+/** 侧栏 Tab：概要 / Tags / 排障提示 */
+const asideTab = ref<'summary' | 'tags' | 'hints'>('summary')
 const copyHint = ref('')
 const explainHint = ref('')
 const loadError = ref('')
@@ -430,6 +459,67 @@ const errorSpanIds = computed(() =>
 const selected = computed(() =>
   spans.value.find((s) => s.spanId === selectedSpanId.value) || null
 )
+
+const selectedRow = computed(() =>
+  timeline.value.rows.find((r) => r.span.spanId === selectedSpanId.value) || null
+)
+
+/**
+ * 根据选中 Span 生成可读的排障提示（错误 / 关键路径 / 慢 SQL / 消息等）。
+ */
+const troubleshootHints = computed(() => {
+  const span = selected.value
+  const row = selectedRow.value
+  if (!span) return [] as Array<{ title: string; detail: string }>
+  const hints: Array<{ title: string; detail: string }> = []
+  const dur = Math.max(0, Number(span.durationMs) || 0)
+  const total = Math.max(1, timeline.value.totalDurationMs || 1)
+  const share = Math.round((dur / total) * 100)
+
+  if (row?.isError || span.statusCode === 'ERROR' || span.success === false) {
+    hints.push({
+      title: '该 Span 标记为失败',
+      detail: '先看错误信息与 Tags 里的异常字段；HTTP 可核对状态码，SQL / 消息可跳转同类入口对照。'
+    })
+  }
+  if (row?.isOnCriticalPath) {
+    hints.push({
+      title: '落在关键路径上',
+      detail: '缩短这一段通常会直接拉低整条 Trace 总耗时；可与两侧相邻 Span 对比。'
+    })
+  }
+  if (share >= 40 && dur >= 50) {
+    hints.push({
+      title: `约占本 Trace ${share}%`,
+      detail: `耗时 ${formatDuration(dur)}，是主要时间开销之一。`
+    })
+  }
+  const slowSql = spanTagValue(span, 'db.slow')
+  if (selectedSql.value && String(slowSql).toLowerCase() === 'true') {
+    hints.push({
+      title: '慢 SQL',
+      detail: '已标记为慢查询。可用「同类 SQL」看同指纹历史；必要时到数据库页按指纹汇总。'
+    })
+  }
+  if (selectedMessagingDestination.value) {
+    const op = selectedMessagingOperation.value || '消息'
+    hints.push({
+      title: `消息 ${op}`,
+      detail: `目的地 ${selectedMessagingDestination.value}。可用「同类消息」回到消息页按目的地筛选。`
+    })
+  }
+  const redisSlow = spanTagValue(span, 'redis.slow')
+  if (
+    String(span.component || '').toUpperCase() === 'REDIS' &&
+    (String(redisSlow).toLowerCase() === 'true' || row?.isError)
+  ) {
+    hints.push({
+      title: String(redisSlow).toLowerCase() === 'true' ? '慢 Redis 命令' : 'Redis 调用异常',
+      detail: '可到缓存页按命令 / 实例查看分布；关注 WRONGTYPE 等错误。'
+    })
+  }
+  return hints
+})
 
 const selectedSql = computed(() =>
   selected.value ? rawSqlFromSpan(selected.value) : ''
@@ -1251,6 +1341,70 @@ onMounted(async () => {
 }
 
 /* —— 选中 Span —— */
+.trace-aside__tabs {
+  margin-top: 0.15rem;
+}
+
+.trace-aside__tabs :deep(.el-tabs__header) {
+  margin: 0 0 0.65rem;
+}
+
+.trace-aside__tabs :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+  background: var(--si-table-cell-border);
+}
+
+.trace-aside__tabs :deep(.el-tabs__item) {
+  font-size: 0.82rem;
+  padding: 0 0.7rem;
+  height: 2rem;
+  line-height: 2rem;
+}
+
+.trace-aside__tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.1rem;
+  margin-left: 0.28rem;
+  padding: 0 0.28rem;
+  border-radius: 999px;
+  background: var(--si-surface-3, #F1F5F9);
+  color: var(--si-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-hints {
+  list-style: none;
+  margin: 0.65rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.trace-hints__item {
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  background: var(--si-surface-2, #F8FAFC);
+  border: 1px solid var(--si-table-cell-border);
+}
+
+.trace-hints__item strong {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--si-ink);
+}
+
+.trace-hints__item p {
+  margin: 0.25rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--si-muted);
+}
+
 .trace-selected {
   margin: 0;
   display: grid;
