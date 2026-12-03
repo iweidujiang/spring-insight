@@ -16,6 +16,7 @@ import org.springframework.util.StringUtils;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -182,6 +183,74 @@ public class InsightRuntimeSettingsService {
         store.save(merged);
         current.set(merged);
         return DashboardLayouts.copy(normalized);
+    }
+
+    /** 链路列表默认可视列（含勾选与操作列）。 */
+    public static final List<String> DEFAULT_TRACE_LIST_COLUMNS = List.of(
+            "check", "operation", "duration", "status", "service", "time", "act");
+
+    private static final Set<String> TRACE_LIST_COLUMN_KEYS = Set.of(
+            "check", "operation", "duration", "status", "service", "time", "act");
+
+    private static final Set<String> TRACE_LIST_REQUIRED_COLUMNS = Set.of("check", "operation", "act");
+
+    /**
+     * 当前链路列表可见列；未配置时返回默认全集。
+     *
+     * @return 列 key 列表（副本）
+     */
+    public List<String> getTraceListColumns() {
+        return normalizeTraceListColumns(current.get().getTraceListColumns());
+    }
+
+    /**
+     * 校验并持久化链路列表可见列到 runtime-settings.json。
+     *
+     * @param columns 客户端提交的列 key
+     * @return 保存后的列 key 列表
+     */
+    public List<String> updateTraceListColumns(List<String> columns) {
+        List<String> normalized = normalizeTraceListColumns(columns);
+        InsightRuntimeSettings merged = deepCopy(current.get());
+        merged.setTraceListColumns(normalized);
+        store.save(merged);
+        current.set(merged);
+        return List.copyOf(normalized);
+    }
+
+    /**
+     * 只保留已知列，并保证勾选 / 请求 / 操作列始终可见。
+     *
+     * @param columns 原始列
+     * @return 规范化后的列
+     */
+    static List<String> normalizeTraceListColumns(List<String> columns) {
+        if (columns == null || columns.isEmpty()) {
+            return List.copyOf(DEFAULT_TRACE_LIST_COLUMNS);
+        }
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
+        for (String raw : columns) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String key = raw.trim();
+            if (TRACE_LIST_COLUMN_KEYS.contains(key)) {
+                ordered.add(key);
+            }
+        }
+        for (String required : TRACE_LIST_REQUIRED_COLUMNS) {
+            ordered.add(required);
+        }
+        if (ordered.isEmpty()) {
+            return List.copyOf(DEFAULT_TRACE_LIST_COLUMNS);
+        }
+        List<String> out = new ArrayList<>();
+        for (String key : DEFAULT_TRACE_LIST_COLUMNS) {
+            if (ordered.contains(key)) {
+                out.add(key);
+            }
+        }
+        return List.copyOf(out);
     }
 
     /**
@@ -818,6 +887,9 @@ public class InsightRuntimeSettingsService {
         }
         if (s.getDashboardLayout() != null) {
             c.setDashboardLayout(DashboardLayouts.copy(s.getDashboardLayout()));
+        }
+        if (s.getTraceListColumns() != null) {
+            c.setTraceListColumns(new ArrayList<>(s.getTraceListColumns()));
         }
         if (s.getSlos() != null) {
             List<ServiceSlo> slos = new ArrayList<>();

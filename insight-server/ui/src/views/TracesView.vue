@@ -149,6 +149,39 @@
             >
               清除选择
             </el-button>
+            <el-popover
+              placement="bottom-end"
+              :width="220"
+              trigger="click"
+              :disabled="columnsLoading"
+            >
+              <template #reference>
+                <el-button
+                  size="small"
+                  :loading="columnsLoading || columnsSaving"
+                  title="选择要显示的列，选择会记住"
+                >
+                  <el-icon class="me-1"><Operation /></el-icon>
+                  列显示
+                </el-button>
+              </template>
+              <div class="si-trace-cols">
+                <p class="si-trace-cols__hint">勾选后写入本机设置，刷新仍在</p>
+                <label
+                  v-for="opt in toggleableColumnOptions"
+                  :key="opt.key"
+                  class="si-trace-cols__item"
+                >
+                  <el-checkbox
+                    :model-value="visibleColumnKeys.includes(opt.key)"
+                    :disabled="columnsSaving"
+                    @change="(checked) => onColumnToggle(opt.key, !!checked)"
+                  >
+                    {{ opt.label }}
+                  </el-checkbox>
+                </label>
+              </div>
+            </el-popover>
             <label class="si-auto-refresh">
               <el-checkbox v-model="autoRefresh">自动刷新</el-checkbox>
             </label>
@@ -160,7 +193,7 @@
         </div>
         <SiDataTable
           :rows="traces"
-          :columns="traceColumns"
+          :columns="visibleTraceColumns"
           :row-key="traceRowKey"
           clickable
           virtual
@@ -217,7 +250,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { Download, Clock, Search, Refresh, Grid, CopyDocument, InfoFilled, Link } from '@element-plus/icons-vue'
+import { Download, Clock, Search, Refresh, Grid, CopyDocument, InfoFilled, Link, Operation } from '@element-plus/icons-vue'
 import { ApiService } from '../services/ApiService'
 import SiAlert from '../components/SiAlert.vue'
 import SiDataTable from '../components/SiDataTable.vue'
@@ -266,6 +299,19 @@ const exporting = ref(false)
 const shareCopying = ref(false)
 /** 最多选 2 条 Trace 用于对比 */
 const selectedIds = ref<string[]>([])
+
+const DEFAULT_TRACE_COLUMNS = ['check', 'operation', 'duration', 'status', 'service', 'time', 'act'] as const
+const REQUIRED_TRACE_COLUMNS = new Set(['check', 'operation', 'act'])
+const toggleableColumnOptions = [
+  { key: 'duration', label: '耗时' },
+  { key: 'status', label: '状态' },
+  { key: 'service', label: '服务' },
+  { key: 'time', label: '时间' }
+] as const
+
+const visibleColumnKeys = ref<string[]>([...DEFAULT_TRACE_COLUMNS])
+const columnsLoading = ref(false)
+const columnsSaving = ref(false)
 
 let timeInterval: number | null = null
 let copyTimer: number | null = null
@@ -498,7 +544,7 @@ const viewTraceDetail = (traceId: string) => {
 
 type TraceRow = Record<string, any>
 
-const traceColumns: SiColumn<TraceRow>[] = [
+const allTraceColumns: SiColumn<TraceRow>[] = [
   { key: 'check', label: '', headerClass: 'si-trace-col-check', cellClass: 'si-trace-check', stopRowClick: true },
   { key: 'operation', label: '请求', headerClass: 'si-trace-col-op', cellClass: 'si-trace-op' },
   { key: 'duration', label: '耗时', headerClass: 'si-trace-col-dur', cellClass: 'si-trace-dur' },
@@ -520,6 +566,55 @@ const traceColumns: SiColumn<TraceRow>[] = [
   },
   { key: 'act', label: '', headerClass: 'si-trace-col-act', cellClass: 'si-trace-act', stopRowClick: true }
 ]
+
+const visibleTraceColumns = computed(() => {
+  const allowed = new Set(visibleColumnKeys.value)
+  return allTraceColumns.filter((col) => allowed.has(col.key))
+})
+
+const normalizeVisibleColumns = (keys: string[]) => {
+  const wanted = new Set(keys.filter(Boolean))
+  REQUIRED_TRACE_COLUMNS.forEach((key) => wanted.add(key))
+  return DEFAULT_TRACE_COLUMNS.filter((key) => wanted.has(key))
+}
+
+const loadColumnPrefs = async () => {
+  columnsLoading.value = true
+  try {
+    const res = await ApiService.getTraceListColumns()
+    visibleColumnKeys.value = normalizeVisibleColumns(res.columns?.length ? res.columns : res.defaults)
+  } catch (error) {
+    console.error('加载链路列表列配置失败:', error)
+    visibleColumnKeys.value = [...DEFAULT_TRACE_COLUMNS]
+  } finally {
+    columnsLoading.value = false
+  }
+}
+
+const onColumnToggle = async (key: string, checked: boolean) => {
+  if (REQUIRED_TRACE_COLUMNS.has(key) || columnsSaving.value) return
+  const next = new Set(visibleColumnKeys.value)
+  if (checked) next.add(key)
+  else next.delete(key)
+  const normalized = normalizeVisibleColumns([...next])
+  const previous = [...visibleColumnKeys.value]
+  visibleColumnKeys.value = normalized
+  columnsSaving.value = true
+  try {
+    const saved = await ApiService.saveTraceListColumns(normalized)
+    visibleColumnKeys.value = normalizeVisibleColumns(saved)
+  } catch (error) {
+    console.error('保存链路列表列配置失败:', error)
+    visibleColumnKeys.value = previous
+    copyHint.value = '列显示保存失败'
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => {
+      copyHint.value = ''
+    }, 2800)
+  } finally {
+    columnsSaving.value = false
+  }
+}
 
 const traceRowKey = (row: TraceRow, index: number) => `${row.traceId}-${index}`
 
@@ -562,6 +657,7 @@ const setupAutoRefresh = () => {
 onMounted(() => {
   applyRouteQuery()
   loadServices()
+  loadColumnPrefs()
   loadData()
   updateCurrentTime()
   timeInterval = window.setInterval(updateCurrentTime, 1000)
@@ -668,6 +764,18 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
+}
+
+.si-trace-cols__hint {
+  margin: 0 0 0.55rem;
+  font-size: 0.78rem;
+  color: var(--si-muted);
+}
+
+.si-trace-cols__item {
+  display: flex;
+  align-items: center;
+  margin: 0 0 0.25rem;
 }
 
 .si-table-panel {

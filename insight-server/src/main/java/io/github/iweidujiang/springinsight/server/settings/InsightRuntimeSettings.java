@@ -32,6 +32,10 @@ public class InsightRuntimeSettings {
      * 按服务定义的 SLO 目标。缺省为 null / 空列表。
      */
     private List<ServiceSlo> slos;
+    /**
+     * 链路列表可见列（key 顺序即展示顺序）。缺省为 null，表示全部默认列。
+     */
+    private List<String> traceListColumns;
 
     /**
      * 一条通知渠道。密钥留空表示保存时不覆盖已有值。

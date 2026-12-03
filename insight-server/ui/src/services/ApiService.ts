@@ -1053,6 +1053,27 @@ export class ApiService {
     return requestWithDefault<any[]>(`/traces/${encodeURIComponent(traceId)}`, [])
   }
 
+  /** 链路列表可见列；未配置时返回默认全集 */
+  static async getTraceListColumns(): Promise<{ columns: string[]; defaults: string[] }> {
+    const raw = await requestWithDefault<any>('/traces/columns', {})
+    const defaults = Array.isArray(raw?.defaults)
+      ? raw.defaults.map((x: unknown) => String(x))
+      : ['check', 'operation', 'duration', 'status', 'service', 'time', 'act']
+    const columns = Array.isArray(raw?.columns)
+      ? raw.columns.map((x: unknown) => String(x))
+      : defaults
+    return { columns, defaults }
+  }
+
+  /** 保存链路列表可见列到运行时设置 */
+  static async saveTraceListColumns(columns: string[]): Promise<string[]> {
+    const raw = await request<any>('/traces/columns', {
+      method: 'PUT',
+      data: { columns }
+    })
+    return Array.isArray(raw?.columns) ? raw.columns.map((x: unknown) => String(x)) : columns
+  }
+
   /** AI 地基：单条 Trace 脱敏 Context（schemaVersion=1） */
   static async getTraceContext(traceId: string): Promise<any | null> {
     try {
