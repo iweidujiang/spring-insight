@@ -139,7 +139,7 @@
             </template>
             <template #cell-sql="{ row }">
               <span v-if="row.sqlType" class="si-jdbc-sql-type">{{ row.sqlType }}</span>
-              {{ row.sql || '—' }}
+              {{ maskSql(row.sql) || '—' }}
             </template>
             <template #cell-status="{ row }">
               <SiStatusBadge :tone="jdbcFailed(row) ? 'danger' : 'success'">
@@ -196,6 +196,7 @@ import {
   type ObservationWindow
 } from '../utils/insightQuery'
 import { normalizeSqlFingerprint } from '../utils/sqlFingerprint'
+import { loadPreviewPolicy, maskSql } from '../utils/previewRedaction'
 
 const route = useRoute()
 const router = useRouter()
@@ -422,6 +423,7 @@ const load = async () => {
 }
 
 onMounted(async () => {
+  await loadPreviewPolicy()
   observationWindow.value = resolveWindow(route.query, 24)
   // 仅 URL 显式带 service 时筛选；不沿用链路/拓扑的 session 服务（常为入口 Consumer）
   selectedService.value =

@@ -1,8 +1,10 @@
 package io.github.iweidujiang.springinsight.storage.service;
 
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
+import io.github.iweidujiang.springinsight.server.settings.InsightRuntimeSettings;
+import io.github.iweidujiang.springinsight.server.settings.InsightRuntimeSettingsService;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -21,7 +23,6 @@ import java.util.regex.Pattern;
  * @author 公众号：苏渡苇 GitHub：https://github.com/iweidujiang
  */
 @Service
-@RequiredArgsConstructor
 public class TraceContextExportService {
 
     /** 与 ai-roadmap Context 草案对齐 */
@@ -31,6 +32,26 @@ public class TraceContextExportService {
     private static final Pattern HTTP_CODE = Pattern.compile("HTTP[_\\s-]?(\\d{3})", Pattern.CASE_INSENSITIVE);
 
     private final SpanStore spanStore;
+    private final InsightRuntimeSettingsService settingsService;
+
+    /**
+     * @param spanStore       Span 存储
+     * @param settingsService 预览脱敏开关；测试可传 null，此时用默认策略
+     */
+    @Autowired
+    public TraceContextExportService(SpanStore spanStore, InsightRuntimeSettingsService settingsService) {
+        this.spanStore = spanStore;
+        this.settingsService = settingsService;
+    }
+
+    /**
+     * 测试用：不读运行时设置。
+     *
+     * @param spanStore Span 存储
+     */
+    public TraceContextExportService(SpanStore spanStore) {
+        this(spanStore, null);
+    }
 
     /**
      * 按 Trace ID 构建 Context；无 Span 时返回 {@code null}。
@@ -168,7 +189,7 @@ public class TraceContextExportService {
      * @param error 是否错误
      * @return 行 Map
      */
-    private static Map<String, Object> toSpanRow(TraceSpan s, long dur, boolean error) {
+    private Map<String, Object> toSpanRow(TraceSpan s, long dur, boolean error) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("spanId", s.getSpanId() != null ? s.getSpanId() : "");
         row.put("service", s.getServiceName() != null ? s.getServiceName() : "");
@@ -178,7 +199,39 @@ public class TraceContextExportService {
         row.put("success", !error);
         row.put("statusCode", resolveStatusCode(s, error));
         row.put("errorMessage", sanitizeMessage(error ? s.getErrorMessage() : null));
+        InsightRuntimeSettings.RedactionSettings policy = currentPolicy();
+        String sql = tag(s, "db.sql");
+        if (sql.isEmpty()) {
+            sql = tag(s, "sql");
+        }
+        if (!sql.isEmpty()) {
+            row.put("sqlPreview", SpanPreviewRedactor.sql(sql, policy.isMaskSqlLiterals()));
+        }
+        String redisKey = tag(s, "redis.key");
+        if (!redisKey.isEmpty()) {
+            row.put("redisKeyPreview", SpanPreviewRedactor.redisKey(redisKey, policy.isMaskRedisKeys()));
+        }
+        String destination = tag(s, "messaging.destination");
+        if (!destination.isEmpty()) {
+            row.put("destinationPreview",
+                    SpanPreviewRedactor.destination(destination, policy.isMaskMessagingDestinations()));
+        }
         return row;
+    }
+
+    private InsightRuntimeSettings.RedactionSettings currentPolicy() {
+        if (settingsService == null || settingsService.snapshot() == null) {
+            return SpanPreviewRedactor.policyOrDefault(null);
+        }
+        return SpanPreviewRedactor.policyOrDefault(settingsService.snapshot().getRedaction());
+    }
+
+    private static String tag(TraceSpan span, String key) {
+        if (span.getTags() == null || key == null) {
+            return "";
+        }
+        String value = span.getTags().get(key);
+        return value == null ? "" : value.trim();
     }
 
     /**

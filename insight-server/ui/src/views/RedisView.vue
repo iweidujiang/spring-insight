@@ -107,7 +107,7 @@
           >
             <template #cell-command="{ row }">
               <span class="si-redis-cmd-type">{{ row.command || '—' }}</span>
-              <span v-if="row.sampleKey" class="si-redis-cmd-sample-key">{{ row.sampleKey }}</span>
+              <span v-if="row.sampleKey" class="si-redis-cmd-sample-key">{{ maskRedisKey(row.sampleKey) }}</span>
             </template>
             <template #cell-action="{ row }">
               <el-button
@@ -169,6 +169,7 @@ import SiStatusBadge from '../components/SiStatusBadge.vue'
 import type { SiColumn } from '../components/siTable'
 import { ApiService } from '../services/ApiService'
 import { formatDuration } from '../utils/traceTimeline'
+import { loadPreviewPolicy, maskRedisKey } from '../utils/previewRedaction'
 import {
   emptyInRangeShort,
   formatWindowLabel,
@@ -367,6 +368,7 @@ const load = async () => {
 }
 
 onMounted(async () => {
+  await loadPreviewPolicy()
   observationWindow.value = resolveWindow(route.query, 24)
   selectedService.value =
     typeof route.query.service === 'string' ? route.query.service.trim() : ''

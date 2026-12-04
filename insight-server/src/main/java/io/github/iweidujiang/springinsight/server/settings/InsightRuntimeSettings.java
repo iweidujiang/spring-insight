@@ -36,6 +36,26 @@ public class InsightRuntimeSettings {
      * 链路列表可见列（key 顺序即展示顺序）。缺省为 null，表示全部默认列。
      */
     private List<String> traceListColumns;
+    /**
+     * 控制台预览与导出共用的脱敏开关。缺省为 null，表示使用内置默认（SQL / Redis 打码，消息目的地保留）。
+     */
+    private RedactionSettings redaction;
+
+    /**
+     * 页面预览与排障包 / AI 上下文共用的打码开关。
+     *
+     * @author 苏渡苇
+     * @since 2026-12-04
+     */
+    @Data
+    public static class RedactionSettings {
+        /** SQL 字面量与数字打成问号 */
+        private boolean maskSqlLiterals = true;
+        /** Redis key 只留首尾 */
+        private boolean maskRedisKeys = true;
+        /** 消息目的地只留第一段 */
+        private boolean maskMessagingDestinations = false;
+    }
 
     /**
      * 一条通知渠道。密钥留空表示保存时不覆盖已有值。

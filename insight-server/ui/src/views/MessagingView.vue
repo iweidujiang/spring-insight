@@ -93,7 +93,11 @@
             :columns="destinationColumns"
             row-key="destination"
             :row-class="destinationRowClass"
-          />
+          >
+            <template #cell-destination="{ row }">
+              {{ maskDestination(row.destination) || '—' }}
+            </template>
+          </SiDataTable>
         </SiSection>
 
         <SiSection
@@ -186,6 +190,7 @@ import SiStatusBadge from '../components/SiStatusBadge.vue'
 import type { SiColumn } from '../components/siTable'
 import { ApiService } from '../services/ApiService'
 import { formatDuration } from '../utils/traceTimeline'
+import { loadPreviewPolicy, maskDestination } from '../utils/previewRedaction'
 import {
   emptyInRangeShort,
   formatWindowLabel,
@@ -465,6 +470,7 @@ const load = async () => {
 }
 
 onMounted(async () => {
+  await loadPreviewPolicy()
   observationWindow.value = resolveWindow(route.query, 24)
   selectedService.value =
     typeof route.query.service === 'string' ? route.query.service.trim() : ''

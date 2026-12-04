@@ -201,7 +201,7 @@
                     :title="rawSqlFromSpan(row.span)"
                   >
                     <span v-if="sqlTypeFromSpan(row.span)" class="trace-waterfall__sql-type">{{ sqlTypeFromSpan(row.span) }}</span>
-                    {{ sqlPreviewFromSpan(row.span) }}
+                    {{ maskSql(sqlPreviewFromSpan(row.span)) }}
                   </span>
                 </div>
                 <div class="trace-waterfall__track">
@@ -239,10 +239,10 @@
                       <div><dt>耗时</dt><dd>{{ formatDuration(Number(selected.durationMs) || 0) }}</dd></div>
                       <div><dt>状态</dt><dd>{{ selected.statusCode || '-' }}</dd></div>
                       <div><dt>远端</dt><dd>{{ remoteLabel(selected) }}</dd></div>
-                      <div v-if="selectedSql"><dt>SQL</dt><dd class="trace-selected__sql">{{ selectedSql }}</dd></div>
+                      <div v-if="selectedSql"><dt>SQL</dt><dd class="trace-selected__sql">{{ maskSql(selectedSql) }}</dd></div>
                       <div v-if="selectedMessagingDestination">
                         <dt>目的地</dt>
-                        <dd>{{ selectedMessagingDestination }}</dd>
+                        <dd>{{ maskDestination(selectedMessagingDestination) }}</dd>
                       </div>
                       <div v-if="selectedMessagingOperation">
                         <dt>消息操作</dt>
@@ -389,6 +389,7 @@ import {
   windowQueryPatch
 } from '../utils/insightQuery'
 import { normalizeSqlFingerprint } from '../utils/sqlFingerprint'
+import { loadPreviewPolicy, maskDestination, maskRedisKey, maskSql } from '../utils/previewRedaction'
 
 const route = useRoute()
 const router = useRouter()
@@ -584,7 +585,11 @@ const tagEntries = computed(() => {
       if (k === 'messaging.destination' || k === 'messaging.operation') return false
       return true
     })
-    .map(([k, v]) => [k, String(v)] as [string, string])
+    .map(([k, v]) => {
+      const text = String(v)
+      if (k === 'redis.key') return [k, maskRedisKey(text)] as [string, string]
+      return [k, text] as [string, string]
+    })
     .sort((a, b) => a[0].localeCompare(b[0]))
 })
 
@@ -911,6 +916,7 @@ watch(() => route.params.traceId, () => {
   load()
 })
 onMounted(async () => {
+  await loadPreviewPolicy()
   aiStatus.value = await ApiService.getAiStatus()
   await load()
 })

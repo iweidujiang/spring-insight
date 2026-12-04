@@ -1706,6 +1706,11 @@ export interface RuntimeSettingsView {
     alertMaxPerHour: number
     periodMaxPerHour: number
   }
+  redaction?: {
+    maskSqlLiterals: boolean
+    maskRedisKeys: boolean
+    maskMessagingDestinations: boolean
+  }
 }
 
 /** PUT /settings 请求体 */
@@ -1752,6 +1757,11 @@ export interface RuntimeSettingsSaveBody {
     attachToAlerts: boolean
     alertMaxPerHour: number
     periodMaxPerHour: number
+  }
+  redaction?: {
+    maskSqlLiterals: boolean
+    maskRedisKeys: boolean
+    maskMessagingDestinations: boolean
   }
 }
 

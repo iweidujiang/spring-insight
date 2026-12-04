@@ -494,6 +494,34 @@
           </ul>
         </section>
 
+        <section
+          v-show="section === 'preview'"
+          id="settings-preview"
+          class="si-settings__card"
+          aria-labelledby="settings-preview-title"
+        >
+          <header class="si-settings__card-head">
+            <div>
+              <h3 id="settings-preview-title" class="si-settings__card-title">
+                <el-icon class="si-icon--me-2"><View /></el-icon>预览脱敏
+              </h3>
+              <p class="si-settings__card-desc">
+                链路、数据库、缓存、消息页上的预览，以及复制 Context / 排障包，使用同一套规则。筛选和跳转仍按原文匹配。
+              </p>
+            </div>
+          </header>
+          <SiSwitchField id="mask-sql" v-model="form.redaction!.maskSqlLiterals" label="SQL 字面量打码" />
+          <p class="si-settings__hint">引号里的值和数字会显示成问号，例如 name = ?。</p>
+          <SiSwitchField id="mask-redis" v-model="form.redaction!.maskRedisKeys" label="Redis key 打码" />
+          <p class="si-settings__hint">只保留首尾字符，中间显示为星号。</p>
+          <SiSwitchField
+            id="mask-destination"
+            v-model="form.redaction!.maskMessagingDestinations"
+            label="消息目的地打码"
+          />
+          <p class="si-settings__hint">默认关闭，方便按交换机 / 队列排查；打开后只保留第一段。</p>
+        </section>
+
         <!-- 容量与保留 -->
         <section
           v-show="section === 'data'"
@@ -736,16 +764,18 @@ import {
   type ServiceSlo
 } from '../services/ApiService'
 import { fetchAuthStatus } from '../services/AuthService'
+import { applyPreviewPolicy } from '../utils/previewRedaction'
 import { capacityWarnMessage } from '../utils/timeRange'
 
-type SettingsSection = 'alert' | 'ai' | 'slo' | 'data' | 'security'
+type SettingsSection = 'alert' | 'ai' | 'preview' | 'slo' | 'data' | 'security'
 type ClearScope = 'all' | 'older_than' | 'service'
 
-const SECTION_IDS: SettingsSection[] = ['alert', 'ai', 'slo', 'data', 'security']
+const SECTION_IDS: SettingsSection[] = ['alert', 'ai', 'preview', 'slo', 'data', 'security']
 
 const sections: { id: SettingsSection; label: string; icon: any; desc: string }[] = [
   { id: 'alert', label: '告警推送', icon: Bell, desc: '扫描规则与通知渠道' },
   { id: 'ai', label: 'AI 解读', icon: MagicStick, desc: '配置模型，解读链路与错误' },
+  { id: 'preview', label: '预览脱敏', icon: View, desc: 'SQL、缓存键与消息目的地' },
   { id: 'slo', label: '服务 SLO', icon: Aim, desc: '可用性目标与错误预算' },
   { id: 'data', label: '存储', icon: Coin, desc: '占用、保留策略与清理' },
   { id: 'security', label: '安全', icon: Lock, desc: '上报 Token 与控制台登录' }
@@ -1153,6 +1183,11 @@ const form = reactive<RuntimeSettingsSaveBody>({
     attachToAlerts: false,
     alertMaxPerHour: 10,
     periodMaxPerHour: 20
+  },
+  redaction: {
+    maskSqlLiterals: true,
+    maskRedisKeys: true,
+    maskMessagingDestinations: false
   }
 })
 
@@ -1327,6 +1362,12 @@ async function load() {
     form.ai.attachToAlerts = !!data.ai?.attachToAlerts
     form.ai.alertMaxPerHour = Number(data.ai?.alertMaxPerHour ?? 10)
     form.ai.periodMaxPerHour = Number(data.ai?.periodMaxPerHour ?? 20)
+    form.redaction = {
+      maskSqlLiterals: data.redaction?.maskSqlLiterals !== false,
+      maskRedisKeys: data.redaction?.maskRedisKeys !== false,
+      maskMessagingDestinations: !!data.redaction?.maskMessagingDestinations
+    }
+    applyPreviewPolicy(form.redaction)
     apiKeyConfigured.value = !!data.ai?.apiKeyConfigured
 
     await refreshStorage()
@@ -1358,6 +1399,7 @@ async function onSave() {
         conditions: form.alert.conditions.map((row) => normalizeCondition(row))
       },
       ai: { ...form.ai },
+      redaction: { ...form.redaction! },
       channels: channels.value.map((channel) => ({
         id: channel.id,
         type: channel.type,
@@ -1383,6 +1425,14 @@ async function onSave() {
     form.ai.apiKey = ''
     applyConditions(saved.alert?.conditions, saved.alert?.metric, saved.alert?.threshold)
     applyChannels(saved.channels || saved.alert?.channels)
+    if (saved.redaction) {
+      form.redaction = {
+        maskSqlLiterals: saved.redaction.maskSqlLiterals !== false,
+        maskRedisKeys: saved.redaction.maskRedisKeys !== false,
+        maskMessagingDestinations: !!saved.redaction.maskMessagingDestinations
+      }
+      applyPreviewPolicy(form.redaction)
+    }
     settingsPath.value = saved.settingsPath || settingsPath.value
     await refreshAiStatus()
     showMsg(

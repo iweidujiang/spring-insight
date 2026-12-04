@@ -8,6 +8,7 @@ import io.github.iweidujiang.springinsight.server.dashboard.DashboardLayout;
 import io.github.iweidujiang.springinsight.server.dashboard.DashboardLayouts;
 import io.github.iweidujiang.springinsight.server.dashboard.DashboardPanel;
 import io.github.iweidujiang.springinsight.server.slo.ServiceSlo;
+import io.github.iweidujiang.springinsight.storage.service.SpanPreviewRedactor;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -128,6 +129,7 @@ public class InsightRuntimeSettingsService {
         body.put("alert", publicAlert(s.getAlert(), s.getChannels()));
         body.put("ai", publicAi(s.getAi()));
         body.put("channels", publicChannels(s));
+        body.put("redaction", publicRedaction(s.getRedaction()));
         return body;
     }
 
@@ -151,6 +153,9 @@ public class InsightRuntimeSettingsService {
         if (patch.getChannels() != null) {
             merged.setChannels(mergeChannels(merged.getChannels(), patch.getChannels()));
             syncLegacyFromChannels(merged.getAlert(), merged.getChannels());
+        }
+        if (patch.getRedaction() != null) {
+            merged.setRedaction(copyRedaction(patch.getRedaction()));
         }
         store.save(merged);
         current.set(merged);
@@ -874,6 +879,27 @@ public class InsightRuntimeSettingsService {
         return p;
     }
 
+    private static Map<String, Object> publicRedaction(InsightRuntimeSettings.RedactionSettings redaction) {
+        InsightRuntimeSettings.RedactionSettings policy = SpanPreviewRedactor.policyOrDefault(redaction);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("maskSqlLiterals", policy.isMaskSqlLiterals());
+        body.put("maskRedisKeys", policy.isMaskRedisKeys());
+        body.put("maskMessagingDestinations", policy.isMaskMessagingDestinations());
+        return body;
+    }
+
+    private static InsightRuntimeSettings.RedactionSettings copyRedaction(
+            InsightRuntimeSettings.RedactionSettings source) {
+        InsightRuntimeSettings.RedactionSettings copy = new InsightRuntimeSettings.RedactionSettings();
+        if (source == null) {
+            return copy;
+        }
+        copy.setMaskSqlLiterals(source.isMaskSqlLiterals());
+        copy.setMaskRedisKeys(source.isMaskRedisKeys());
+        copy.setMaskMessagingDestinations(source.isMaskMessagingDestinations());
+        return copy;
+    }
+
     private static InsightRuntimeSettings deepCopy(InsightRuntimeSettings s) {
         InsightRuntimeSettings c = new InsightRuntimeSettings();
         c.setAlert(deepCopyAlert(s.getAlert()));
@@ -890,6 +916,9 @@ public class InsightRuntimeSettingsService {
         }
         if (s.getTraceListColumns() != null) {
             c.setTraceListColumns(new ArrayList<>(s.getTraceListColumns()));
+        }
+        if (s.getRedaction() != null) {
+            c.setRedaction(copyRedaction(s.getRedaction()));
         }
         if (s.getSlos() != null) {
             List<ServiceSlo> slos = new ArrayList<>();
