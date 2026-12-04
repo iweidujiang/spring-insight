@@ -15,7 +15,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 按时间窗口裁剪过期 Span（{@code retention.max-age-hours > 0} 时启用）。
+ * 周期扫描过期 Span。保留小时数为 0 时跳过删除，套用档位后下一轮才会按新时间裁剪。
  *
  * @since 2026-09-13
  * @author 公众号：苏渡苇 GitHub：https://github.com/iweidujiang
@@ -35,21 +35,23 @@ public class SpanRetentionScheduler {
      */
     @PostConstruct
     void start() {
-        int hours = properties.getRetention() != null ? properties.getRetention().getMaxAgeHours() : 0;
-        if (hours <= 0) {
-            log.info("[存储] 未启用按时间保留（retention.max-age-hours=0）");
-            return;
-        }
-        long interval = properties.getRetention().getVacuumIntervalMs();
+        long interval = properties.getRetention() != null
+                ? properties.getRetention().getVacuumIntervalMs()
+                : 60_000L;
         if (interval < 5_000L) {
             interval = 5_000L;
         }
+        int hours = properties.getRetention() != null ? properties.getRetention().getMaxAgeHours() : 0;
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "insight-span-retention");
             t.setDaemon(true);
             return t;
         });
         scheduler.scheduleWithFixedDelay(this::vacuumSafe, interval, interval, TimeUnit.MILLISECONDS);
+        if (hours <= 0) {
+            log.info("[存储] 时间保留暂未开启（可在设置里套用档位）；扫描间隔 {} ms", interval);
+            return;
+        }
         log.info("[存储] 已启用按时间保留：maxAgeHours={}，intervalMs={}", hours, interval);
     }
 

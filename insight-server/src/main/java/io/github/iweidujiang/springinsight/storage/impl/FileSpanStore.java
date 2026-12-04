@@ -131,6 +131,15 @@ public class FileSpanStore implements SpanStore {
     }
 
     @Override
+    public int enforceMaxCount() {
+        int removed = memory.enforceMaxCount();
+        if (removed > 0) {
+            scheduleFlush();
+        }
+        return removed;
+    }
+
+    @Override
     public int purgeOlderThan(long cutoffEpochMs) {
         int removed = memory.purgeOlderThan(cutoffEpochMs);
         if (removed > 0) {

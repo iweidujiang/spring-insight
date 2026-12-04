@@ -227,7 +227,14 @@ public class InMemorySpanStore implements SpanStore {
         }
     }
 
-    private void evictByCount() {
+    @Override
+    public int enforceMaxCount() {
+        synchronized (lock) {
+            return evictByCount();
+        }
+    }
+
+    private int evictByCount() {
         int max = Math.max(1, properties.getMaxSpans());
         int removed = 0;
         while (spans.size() > max) {
@@ -238,6 +245,7 @@ public class InMemorySpanStore implements SpanStore {
         if (removed > 0) {
             evictedTotal.addAndGet(removed);
         }
+        return removed;
     }
 
     private static long sinceEpochMillis(int lastHours) {

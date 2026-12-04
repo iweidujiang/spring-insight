@@ -183,11 +183,22 @@ public class SqliteSpanStore implements SpanStore {
         }
     }
 
-    private void evictByCount() throws SQLException {
+    @Override
+    public int enforceMaxCount() {
+        synchronized (lock) {
+            try {
+                return evictByCount();
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 按条数裁剪失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    private int evictByCount() throws SQLException {
         int max = Math.max(1, properties.getMaxSpans());
         int current = sizeUnlocked();
         if (current <= max) {
-            return;
+            return 0;
         }
         int overflow = current - max;
         try (PreparedStatement ps = connection.prepareStatement(
@@ -197,6 +208,7 @@ public class SqliteSpanStore implements SpanStore {
             if (deleted > 0) {
                 evictedTotal.addAndGet(deleted);
             }
+            return deleted;
         }
     }
 

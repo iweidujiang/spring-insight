@@ -1250,6 +1250,14 @@ export class ApiService {
     usageRatio: number
     filePath?: string
     sqlitePath?: string
+    tier?: string
+    presets?: Array<{
+      id: string
+      title: string
+      detail: string
+      maxSpans: number
+      maxAgeHours: number
+    }>
   }> {
     return requestWithDefault('/storage/summary', {
       mode: '',
@@ -1258,8 +1266,23 @@ export class ApiService {
       evicted: 0,
       maxAgeHours: 0,
       retentionEnabled: false,
-      usageRatio: 0
+      usageRatio: 0,
+      tier: '',
+      presets: []
     })
+  }
+
+  /** 套用小型或中型容量，并立刻裁剪超出部分 */
+  static async applyStorageTier(tier: 'small' | 'medium'): Promise<{
+    tier: string
+    title: string
+    maxSpans: number
+    maxAgeHours: number
+    trimmedByCount: number
+    trimmedByAge: number
+    remaining: number
+  }> {
+    return request('/storage/tier', { method: 'POST', data: { tier } })
   }
 
   /** 清除历史 Span */

@@ -900,6 +900,18 @@ public class InsightRuntimeSettingsService {
         return copy;
     }
 
+    private static InsightRuntimeSettings.StorageTier copyStorageTier(InsightRuntimeSettings.StorageTier source) {
+        InsightRuntimeSettings.StorageTier copy = new InsightRuntimeSettings.StorageTier();
+        if (source == null) {
+            return copy;
+        }
+        copy.setTier(source.getTier());
+        copy.setMaxSpans(source.getMaxSpans());
+        copy.setSnapshotQueryMaxSpans(source.getSnapshotQueryMaxSpans());
+        copy.setMaxAgeHours(source.getMaxAgeHours());
+        return copy;
+    }
+
     private static InsightRuntimeSettings deepCopy(InsightRuntimeSettings s) {
         InsightRuntimeSettings c = new InsightRuntimeSettings();
         c.setAlert(deepCopyAlert(s.getAlert()));
@@ -919,6 +931,9 @@ public class InsightRuntimeSettingsService {
         }
         if (s.getRedaction() != null) {
             c.setRedaction(copyRedaction(s.getRedaction()));
+        }
+        if (s.getStorageTier() != null) {
+            c.setStorageTier(copyStorageTier(s.getStorageTier()));
         }
         if (s.getSlos() != null) {
             List<ServiceSlo> slos = new ArrayList<>();

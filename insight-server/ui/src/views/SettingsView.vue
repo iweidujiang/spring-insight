@@ -599,6 +599,30 @@
           </div>
 
           <div class="si-settings__actions">
+            <article v-for="preset in storage.presets" :key="preset.id" class="si-settings__action">
+              <div class="si-settings__action-copy">
+                <h4>{{ preset.title }}<span v-if="storage.tier === preset.id"> · 当前</span></h4>
+                <p>{{ preset.detail }}</p>
+              </div>
+              <el-button
+                type="primary"
+                plain
+                :disabled="applyingTier || storage.tier === preset.id"
+                @click="confirmApplyTier(preset)"
+              >
+                {{ storage.tier === preset.id ? '已套用' : '套用' }}
+              </el-button>
+            </article>
+          </div>
+          <p class="si-settings__hint">
+            {{
+              storage.tier
+                ? '已记住这一档，重启后仍生效。再套用另一档会按新的条数和保留时间立刻删掉超出部分。'
+                : '还没套用档位，现在用的是启动时的条数上限和保留时间。套用后才会改，并在确认后删除超出的旧数据。'
+            }}
+          </p>
+
+          <div class="si-settings__actions">
             <article class="si-settings__action">
               <div class="si-settings__action-copy">
                 <h4>清空全部</h4>
@@ -744,7 +768,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Check, Bell, Filter, Delete, Plus, TopRight, Share, ArrowDown, ArrowRight,
   View, Promotion, MagicStick, Aim, Coin, DocumentChecked, Lock,
@@ -855,6 +879,7 @@ const sloDraft = reactive<ServiceSlo>({
   targetAvailability: 0.999,
   windowHours: 720
 })
+const applyingTier = ref(false)
 const storage = reactive({
   mode: '',
   stored: 0,
@@ -864,7 +889,15 @@ const storage = reactive({
   retentionEnabled: false,
   usageRatio: 0,
   filePath: '',
-  sqlitePath: ''
+  sqlitePath: '',
+  tier: '',
+  presets: [] as Array<{
+    id: 'small' | 'medium' | string
+    title: string
+    detail: string
+    maxSpans: number
+    maxAgeHours: number
+  }>
 })
 
 const usagePercent = computed(() => {
@@ -1225,6 +1258,46 @@ async function refreshStorage() {
   storage.usageRatio = Number(s.usageRatio ?? 0)
   storage.filePath = s.filePath || ''
   storage.sqlitePath = s.sqlitePath || ''
+  storage.tier = s.tier || ''
+  storage.presets = Array.isArray(s.presets) ? s.presets : []
+}
+
+async function confirmApplyTier(preset: (typeof storage.presets)[number]) {
+  const id = preset.id === 'medium' ? 'medium' : preset.id === 'small' ? 'small' : ''
+  if (!id) {
+    showMsg('无法识别的档位', false)
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `${preset.detail}\n\n确认后立即生效，并删除超出条数或超出保留时间的旧数据。相关链路会变少。重启后仍使用这一档。`,
+      `套用「${preset.title}」？`,
+      { confirmButtonText: '套用并裁剪', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  applyingTier.value = true
+  try {
+    const res = await ApiService.applyStorageTier(id)
+    await refreshStorage()
+    const trimmed = Number(res.trimmedByCount || 0) + Number(res.trimmedByAge || 0)
+    showMsg(
+      trimmed > 0
+        ? `已套用${preset.title}，删除了 ${trimmed} 条超出范围的数据，还剩 ${res.remaining} 条`
+        : `已套用${preset.title}，当前数据都在范围内`,
+      true
+    )
+  } catch (e: any) {
+    const data = e?.response?.data
+    const msg =
+      (typeof data?.message === 'string' && data.message) ||
+      e?.message ||
+      '套用失败'
+    showMsg(msg, false)
+  } finally {
+    applyingTier.value = false
+  }
 }
 
 async function refreshAiStatus() {

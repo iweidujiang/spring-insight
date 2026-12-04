@@ -1,11 +1,20 @@
 package io.github.iweidujiang.springinsight.server.storage;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.iweidujiang.springinsight.server.config.InsightServerAiProperties;
+import io.github.iweidujiang.springinsight.server.config.InsightServerAlertProperties;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.server.settings.InsightRuntimeSettingsService;
+import io.github.iweidujiang.springinsight.server.settings.InsightRuntimeSettingsStore;
 import io.github.iweidujiang.springinsight.storage.impl.InMemorySpanStore;
 import io.github.iweidujiang.springinsight.storage.service.TraceSpanPersistenceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.nio.file.Path;
 
 import java.util.Map;
 
@@ -21,8 +30,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class InsightStorageControllerTest {
 
+    @TempDir
+    Path tempDir;
+
     private InsightStorageController controller;
     private InsightServerStorageProperties props;
+    private StorageTierService tiers;
 
     /**
      * 使用 memory 门面构造控制器。
@@ -31,9 +44,17 @@ class InsightStorageControllerTest {
     void setUp() {
         props = new InsightServerStorageProperties();
         props.setMaxSpans(500);
-        TraceSpanPersistenceService persistence =
-                new TraceSpanPersistenceService(new InMemorySpanStore(props, "memory"));
-        controller = new InsightStorageController(persistence, props);
+        InsightServerStorageProperties settingsFile = new InsightServerStorageProperties();
+        settingsFile.setMode("file");
+        settingsFile.setFilePath(tempDir.resolve("spans.json").toString());
+        InsightRuntimeSettingsStore store = new InsightRuntimeSettingsStore(settingsFile, new ObjectMapper());
+        InsightRuntimeSettingsService settings = new InsightRuntimeSettingsService(
+                store, new InsightServerAlertProperties(), new InsightServerAiProperties());
+        ReflectionTestUtils.invokeMethod(settings, "init");
+        InMemorySpanStore spans = new InMemorySpanStore(props, "memory");
+        tiers = new StorageTierService(props, settings, spans);
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(spans);
+        controller = new InsightStorageController(persistence, props, tiers);
     }
 
     /**
@@ -50,6 +71,8 @@ class InsightStorageControllerTest {
         assertEquals(0.0, ((Number) body.get("usageRatio")).doubleValue(), 1e-9);
         assertFalse(body.containsKey("filePath"));
         assertFalse(body.containsKey("sqlitePath"));
+        assertEquals("", body.get("tier"));
+        assertEquals(2, ((java.util.List<?>) body.get("presets")).size());
     }
 
     /**
@@ -62,7 +85,7 @@ class InsightStorageControllerTest {
         props.setFilePath("./data/test-spans.json");
         TraceSpanPersistenceService persistence =
                 new TraceSpanPersistenceService(new InMemorySpanStore(props, "file"));
-        controller = new InsightStorageController(persistence, props);
+        controller = new InsightStorageController(persistence, props, tiers);
 
         Map<String, Object> body = controller.summary();
         assertEquals("file", body.get("mode"));

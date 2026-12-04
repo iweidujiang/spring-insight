@@ -14,7 +14,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -32,6 +34,7 @@ public class InsightStorageController {
 
     private final TraceSpanPersistenceService persistenceService;
     private final InsightServerStorageProperties storageProperties;
+    private final StorageTierService storageTierService;
 
     /**
      * @return 容量与保留策略摘要
@@ -60,7 +63,37 @@ public class InsightStorageController {
                     ? storageProperties.getSqlite().getPath()
                     : null);
         }
+        body.put("tier", storageTierService.currentTierId());
+        List<Map<String, Object>> presets = new ArrayList<>();
+        for (StorageTiers.Spec spec : StorageTiers.all()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", spec.id());
+            row.put("title", spec.title());
+            row.put("detail", spec.detail());
+            row.put("maxSpans", spec.maxSpans());
+            row.put("maxAgeHours", spec.maxAgeHours());
+            presets.add(row);
+        }
+        body.put("presets", presets);
         return body;
+    }
+
+    /**
+     * 套用小型或中型档位，并立刻裁剪超出部分。
+     *
+     * @param request tier=small|medium
+     * @return 裁剪结果；无法识别时 400
+     */
+    @PostMapping("/tier")
+    public ResponseEntity<?> applyTier(@RequestBody TierRequest request) {
+        if (request == null || !StringUtils.hasText(request.tier())) {
+            return ResponseEntity.badRequest().body(Map.of("message", "tier 必填：small | medium"));
+        }
+        try {
+            return ResponseEntity.ok(storageTierService.apply(request.tier()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
     }
 
     /**
@@ -111,6 +144,14 @@ public class InsightStorageController {
             throw new IllegalArgumentException("service 范围需提供 serviceName");
         }
         return persistenceService.purgeSpansByService(request.serviceName().trim());
+    }
+
+    /**
+     * 档位套用请求。
+     *
+     * @param tier small 或 medium
+     */
+    public record TierRequest(String tier) {
     }
 
     /**

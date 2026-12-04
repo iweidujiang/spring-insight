@@ -132,6 +132,15 @@ public interface SpanStore {
     }
 
     /**
+     * 按当前条数上限丢掉最旧的 Span。
+     *
+     * @return 本次删除条数
+     */
+    default int enforceMaxCount() {
+        return 0;
+    }
+
+    /**
      * 删除开始时间早于 cutoff 的 Span。
      *
      * @param cutoffEpochMs 截止时间戳（毫秒）

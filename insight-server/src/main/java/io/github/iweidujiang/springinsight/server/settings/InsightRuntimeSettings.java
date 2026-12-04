@@ -40,6 +40,25 @@ public class InsightRuntimeSettings {
      * 控制台预览与导出共用的脱敏开关。缺省为 null，表示使用内置默认（SQL / Redis 打码，消息目的地保留）。
      */
     private RedactionSettings redaction;
+    /**
+     * 已套用的存储档位。缺省为 null，表示沿用启动配置。
+     */
+    private StorageTier storageTier;
+
+    /**
+     * 控制台套用的容量档位（重启后仍生效，直到再改）。
+     *
+     * @author 苏渡苇
+     * @since 2026-12-04
+     */
+    @Data
+    public static class StorageTier {
+        /** small 或 medium */
+        private String tier = "";
+        private int maxSpans;
+        private int snapshotQueryMaxSpans;
+        private int maxAgeHours;
+    }
 
     /**
      * 页面预览与排障包 / AI 上下文共用的打码开关。
