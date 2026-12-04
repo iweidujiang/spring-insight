@@ -2,7 +2,7 @@
   <div class="si-page fade-in si-alerts-page">
     <SiPageHeader title="告警历史" icon="Bell">
       <template #description>
-        最近触发、恢复与升级记录（进程内保留，重启后清空）。可按服务、时间窗与事件类型筛选；地址栏可分享。
+        最近触发、恢复、升级与冷却结束记录（进程内保留，重启后清空）。可按服务、时间窗与事件类型筛选；地址栏可分享。
       </template>
       <SiFilterBar
         v-model:service="selectedService"
@@ -29,6 +29,7 @@
             <el-option label="触发" value="fire" />
             <el-option label="恢复" value="recover" />
             <el-option label="升级" value="escalate" />
+            <el-option label="冷却结束" value="cooldown_end" />
           </el-select>
         </template>
         <el-button size="small" @click="goSettings">告警设置</el-button>
@@ -124,7 +125,7 @@ type AlertHistoryRow = {
   servicePath?: string | null
 }
 
-type EventFilter = 'all' | 'fire' | 'recover' | 'escalate'
+type EventFilter = 'all' | 'fire' | 'recover' | 'escalate' | 'cooldown_end'
 
 const route = useRoute()
 const router = useRouter()
@@ -160,6 +161,8 @@ const eventLabel = (event: string) => {
       return '恢复'
     case 'escalate':
       return '升级'
+    case 'cooldown_end':
+      return '冷却结束'
     default:
       return event || '—'
   }
@@ -173,6 +176,8 @@ const eventTone = (event: string): 'danger' | 'success' | 'warn' | 'neutral' => 
       return 'success'
     case 'escalate':
       return 'warn'
+    case 'cooldown_end':
+      return 'neutral'
     default:
       return 'neutral'
   }
@@ -310,7 +315,12 @@ const applyRouteQuery = () => {
     ? (typeof q.service === 'string' ? q.service : '')
     : resolveService(q)
   const eventRaw = typeof q.event === 'string' ? q.event.trim().toLowerCase() : ''
-  if (eventRaw === 'fire' || eventRaw === 'recover' || eventRaw === 'escalate') {
+  if (
+    eventRaw === 'fire'
+    || eventRaw === 'recover'
+    || eventRaw === 'escalate'
+    || eventRaw === 'cooldown_end'
+  ) {
     eventFilter.value = eventRaw
   } else {
     eventFilter.value = 'all'

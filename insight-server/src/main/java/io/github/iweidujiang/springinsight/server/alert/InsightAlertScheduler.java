@@ -59,6 +59,11 @@ public class InsightAlertScheduler {
     private final ConcurrentHashMap<String, AlertEscalationState> activeAlerts = new ConcurrentHashMap<>();
     /** 服务名 → 最近一次触发快照（供恢复写历史） */
     private final ConcurrentHashMap<String, Map<String, Object>> lastAlertSnapshots = new ConcurrentHashMap<>();
+    /**
+     * 服务名 → 冷却结束后待记一条 {@link AlertHistoryStore#EVENT_COOLDOWN_END}。
+     * 成功 fire 后置 true；离开冷却且仍触发时写一次并清除；恢复时清除。
+     */
+    private final ConcurrentHashMap<String, Boolean> pendingCooldownEnd = new ConcurrentHashMap<>();
     private final AtomicBoolean warnedNotReady = new AtomicBoolean(false);
 
     private ScheduledExecutorService scheduler;
@@ -263,6 +268,7 @@ public class InsightAlertScheduler {
                 AlertEscalationState cleared = activeAlerts.remove(service);
                 recordRecover(service, cleared, now, at);
                 lastAlertSnapshots.remove(service);
+                pendingCooldownEnd.remove(service);
                 log.debug("[告警] 已恢复，清除活跃状态: service={}", service);
             }
         }
@@ -418,6 +424,30 @@ public class InsightAlertScheduler {
         activeAlerts.put(service, new AlertEscalationState(firstFiredAtMs, escalated));
     }
 
+    /**
+     * 测试用：注入上次成功推送时间（模拟冷却）。
+     *
+     * @param service     服务
+     * @param firedAtMs   上次推送 epoch ms；&lt;=0 则清除
+     * @param awaitCooldownEnd 是否等待冷却结束后记一条历史
+     */
+    void putLastFiredAt(String service, long firedAtMs, boolean awaitCooldownEnd) {
+        if (service == null || service.isBlank()) {
+            return;
+        }
+        if (firedAtMs <= 0L) {
+            lastFiredAt.remove(service);
+            pendingCooldownEnd.remove(service);
+            return;
+        }
+        lastFiredAt.put(service, firedAtMs);
+        if (awaitCooldownEnd) {
+            pendingCooldownEnd.put(service, Boolean.TRUE);
+        } else {
+            pendingCooldownEnd.remove(service);
+        }
+    }
+
     private static double number(Object value) {
         return value instanceof Number number ? number.doubleValue() : 0.0;
     }
@@ -452,6 +482,21 @@ public class InsightAlertScheduler {
         }
         AlertEvaluation.MatchedCondition first = evaluation.matched().get(0);
         double value = first.value();
+        if (Boolean.TRUE.equals(pendingCooldownEnd.remove(service))) {
+            historyStore.record(
+                    AlertHistoryStore.EVENT_COOLDOWN_END,
+                    service,
+                    first.condition().getMetric(),
+                    value,
+                    first.condition().getThreshold(),
+                    at,
+                    now,
+                    null,
+                    false,
+                    matchedConditions(evaluation),
+                    properties.getWindowMinutes());
+            log.debug("[告警] 冷却结束仍触发: service={}, metric={}", service, first.condition().getMetric());
+        }
         Map<String, Object> payload = InsightAlertEvaluator.payload(properties, service, value, at);
         payload.put("metric", first.condition().getMetric());
         payload.put("threshold", first.condition().getThreshold());
@@ -462,6 +507,7 @@ public class InsightAlertScheduler {
         boolean delivered = deliver(properties, payload);
         if (delivered) {
             lastFiredAt.put(service, now);
+            pendingCooldownEnd.put(service, Boolean.TRUE);
             metrics.record("success");
             historyStore.record(
                     AlertHistoryStore.EVENT_FIRE,

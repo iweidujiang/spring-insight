@@ -28,7 +28,8 @@ public class AlertHistoryController {
     private static final Set<String> ALLOWED_EVENTS = Set.of(
             AlertHistoryStore.EVENT_FIRE,
             AlertHistoryStore.EVENT_RECOVER,
-            AlertHistoryStore.EVENT_ESCALATE);
+            AlertHistoryStore.EVENT_ESCALATE,
+            AlertHistoryStore.EVENT_COOLDOWN_END);
 
     private final AlertHistoryStore historyStore;
 
@@ -44,7 +45,7 @@ public class AlertHistoryController {
      *
      * @param limit   条数，默认 50
      * @param service 服务名；空为全部
-     * @param event   fire / recover / escalate；空为全部
+     * @param event   fire / recover / escalate / cooldown_end；空为全部
      * @param hours   滚动近 N 小时；0 表示不设下界；与 from/to 互斥时 from/to 优先
      * @param from    绝对起点 epoch ms（含）
      * @param to      绝对终点 epoch ms（不含）

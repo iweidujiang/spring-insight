@@ -75,6 +75,81 @@ class InsightAlertSchedulerTest {
         assertTrue(body.get().contains("\"metric\":\"error_rate\""));
         assertEquals(1.0, lastMetrics.count("success"));
         assertEquals(1.0, lastMetrics.count("cooldown"));
+        List<Map<String, Object>> hist = scheduler.recentHistory(20);
+        assertEquals(1, hist.stream().filter(r -> "fire".equals(r.get("event"))).count());
+        assertTrue(hist.stream().noneMatch(r -> "cooldown_end".equals(r.get("event"))));
+    }
+
+    /**
+     * 条件恢复后，同一历史缓冲写入 recover，并可与 fire 区分。
+     *
+     * @throws IOException 起本地 HTTP 失败
+     */
+    @Test
+    void recordsRecoverOnSameHistoryStore() throws IOException {
+        AtomicInteger hits = new AtomicInteger();
+        int port = startHook(204, hits, new AtomicReference<>());
+        InsightServerAlertProperties props = baseProps(port, "error_rate", 10.0, 30);
+        lastMetrics = new InsightAlertMetrics(new SimpleMeterRegistry());
+        InsightRuntimeSettingsService settings = mock(InsightRuntimeSettingsService.class);
+        when(settings.effectiveAlert()).thenReturn(props);
+        AlertHistoryStore history = new AlertHistoryStore();
+        InsightAlertScheduler firing = new InsightAlertScheduler(
+                settings, storeWithOneError(), senders(), lastMetrics, mockAi(), new AnomalyDetector(), history);
+        firing.scan();
+        assertEquals(1, hits.get());
+        assertNotNull(firing.activeAlert("sca-order"));
+
+        InsightAlertScheduler recovered = new InsightAlertScheduler(
+                settings, storeAllOk(), senders(), lastMetrics, mockAi(), new AnomalyDetector(), history);
+        recovered.putActiveAlert("sca-order", System.currentTimeMillis() - 5 * 60_000L, false);
+        recovered.scan();
+        assertNull(recovered.activeAlert("sca-order"));
+
+        List<Map<String, Object>> hist = history.recent(20);
+        assertTrue(hist.stream().anyMatch(r -> "fire".equals(r.get("event"))));
+        assertTrue(hist.stream().anyMatch(r -> "recover".equals(r.get("event"))));
+        Map<String, Object> recover = hist.stream()
+                .filter(r -> "recover".equals(r.get("event")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("sca-order", recover.get("serviceName"));
+        assertTrue(recover.get("durationMinutes") instanceof Number);
+    }
+
+    /**
+     * 冷却结束后仍触发：先记 cooldown_end，再记第二次 fire；冷却期内不刷冷却历史。
+     *
+     * @throws IOException 起本地 HTTP 失败
+     */
+    @Test
+    void recordsCooldownEndThenSecondFire() throws IOException {
+        AtomicInteger hits = new AtomicInteger();
+        int port = startHook(204, hits, new AtomicReference<>());
+        InsightServerAlertProperties props = baseProps(port, "error_rate", 10.0, 10);
+        lastMetrics = new InsightAlertMetrics(new SimpleMeterRegistry());
+        InsightRuntimeSettingsService settings = mock(InsightRuntimeSettingsService.class);
+        when(settings.effectiveAlert()).thenReturn(props);
+        AlertHistoryStore history = new AlertHistoryStore();
+        InsightAlertScheduler scheduler = new InsightAlertScheduler(
+                settings, storeWithOneError(), senders(), lastMetrics, mockAi(), new AnomalyDetector(), history);
+
+        scheduler.scan();
+        assertEquals(1, hits.get());
+        scheduler.scan();
+        assertEquals(1, hits.get());
+        assertEquals(1.0, lastMetrics.count("cooldown"));
+
+        long pastCooldown = System.currentTimeMillis() - 11 * 60_000L;
+        scheduler.putLastFiredAt("sca-order", pastCooldown, true);
+        scheduler.scan();
+        assertEquals(2, hits.get());
+
+        List<Map<String, Object>> hist = history.recent(20);
+        assertEquals(1, hist.stream().filter(r -> "cooldown_end".equals(r.get("event"))).count());
+        assertEquals(2, hist.stream().filter(r -> "fire".equals(r.get("event"))).count());
+        assertEquals("cooldown_end", hist.get(1).get("event"));
+        assertEquals("fire", hist.get(0).get("event"));
     }
 
     /**

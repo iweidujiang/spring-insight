@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 进程内告警历史环形缓冲（触发 / 恢复 / 升级）；重启清空。
+ * 进程内告警历史环形缓冲（触发 / 恢复 / 升级 / 冷却结束）；重启清空。
  *
  * @author 苏渡苇
  * @since 2026-11-10
@@ -24,6 +24,8 @@ public class AlertHistoryStore {
     public static final String EVENT_FIRE = "fire";
     public static final String EVENT_RECOVER = "recover";
     public static final String EVENT_ESCALATE = "escalate";
+    /** 冷却刚结束、仍可再次推送（未恢复时） */
+    public static final String EVENT_COOLDOWN_END = "cooldown_end";
 
     private final ArrayDeque<Map<String, Object>> events = new ArrayDeque<>();
 
@@ -47,7 +49,7 @@ public class AlertHistoryStore {
     /**
      * 记录一条告警历史。
      *
-     * @param event             {@link #EVENT_FIRE} / {@link #EVENT_RECOVER} / {@link #EVENT_ESCALATE}
+     * @param event             {@link #EVENT_FIRE} / {@link #EVENT_RECOVER} / {@link #EVENT_ESCALATE} / {@link #EVENT_COOLDOWN_END}
      * @param serviceName       服务名
      * @param metric            指标
      * @param value             当前值
@@ -119,7 +121,7 @@ public class AlertHistoryStore {
      * <p>时间按事件 {@code atEpochMs}；{@code fromInclusiveMs}/{@code toExclusiveMs} 为 0 表示该侧不限。</p>
      *
      * @param serviceName      服务名；空则不过滤
-     * @param event            {@link #EVENT_FIRE} / {@link #EVENT_RECOVER} / {@link #EVENT_ESCALATE}；空则不过滤
+     * @param event            fire / recover / escalate / cooldown_end；空则不过滤
      * @param fromInclusiveMs  起始（含）；0 不限
      * @param toExclusiveMs    结束（不含）；0 不限
      * @param limit            条数上限

@@ -60,11 +60,20 @@
             <div>
               <h3 id="settings-alert-title" class="si-settings__card-title"><el-icon class="si-icon--me-2"><Bell /></el-icon>告警推送</h3>
               <p class="si-settings__card-desc">
-                按下面条件扫描，全部满足时按启用的渠道发送；可同时配置多个渠道。
+                须先打开右上角「启用告警」，再按条件扫描；条件全部满足时向已启用的渠道推送（试发渠道不依赖此开关）。
               </p>
             </div>
-            <SiSwitchField id="alert-enabled" v-model="form.alert.enabled" label="启用扫描" flush />
+            <SiSwitchField id="alert-enabled" v-model="form.alert.enabled" label="启用告警" flush />
           </header>
+
+          <SiAlert
+            v-if="alertChannelOnButDisabled"
+            tone="warning"
+            class="si-settings__alert-inline"
+            role="status"
+          >
+            已启用通知渠道，但「启用告警」仍关闭：定时扫描不会推送。保存时会自动打开；也可现在手动打开右上角开关。
+          </SiAlert>
 
           <div class="si-conditions">
             <div class="si-conditions__head">
@@ -913,6 +922,11 @@ const channelFeedback = reactive<Record<string, { ok: boolean; text: string }>>(
 const openChannels = reactive<Record<string, boolean>>({ webhook: true })
 const channels = ref<ChannelDraft[]>([])
 
+/** 有启用中的渠道，但总开关仍关 → 会踩「配了钉钉却不推」的坑 */
+const alertChannelOnButDisabled = computed(
+  () => !form.alert.enabled && channels.value.some((ch) => channelLooksReady(ch))
+)
+
 const aiDraftReady = computed(() => {
   if (!form.ai.enabled) return false
   const keyOk = !!(form.ai.apiKey?.trim() || apiKeyConfigured.value)
@@ -1332,6 +1346,11 @@ async function onSave() {
   try {
     syncLegacyFromChannels()
     syncLegacyFromConditions()
+    let autoEnabledAlert = false
+    if (!form.alert.enabled && channels.value.some((ch) => channelLooksReady(ch))) {
+      form.alert.enabled = true
+      autoEnabledAlert = true
+    }
     const saved = await ApiService.saveSettings({
       alert: {
         ...form.alert,
@@ -1359,13 +1378,19 @@ async function onSave() {
       }))
     })
     apiKeyConfigured.value = !!saved.ai?.apiKeyConfigured
+    form.alert.enabled = !!saved.alert?.enabled
     form.alert.email.password = ''
     form.ai.apiKey = ''
     applyConditions(saved.alert?.conditions, saved.alert?.metric, saved.alert?.threshold)
     applyChannels(saved.channels || saved.alert?.channels)
     settingsPath.value = saved.settingsPath || settingsPath.value
     await refreshAiStatus()
-    showMsg('已保存并生效', true)
+    showMsg(
+      autoEnabledAlert
+        ? '已保存并生效；检测到已启用渠道，已自动打开「启用告警」'
+        : '已保存并生效',
+      true
+    )
   } catch (e: any) {
     const msg = e?.response?.data?.message || e?.message || '保存失败'
     showMsg(msg, false)
@@ -1412,6 +1437,14 @@ function validateChannelForTest(channel: ChannelDraft, send: boolean): string {
     return `${label}未配置完整：请填写加签密钥（若已保存可留空）`
   }
   return ''
+}
+
+/**
+ * 渠道是否已启用且看起来可投递（与试发校验一致；已保存的密钥可留空）。
+ */
+function channelLooksReady(channel: ChannelDraft): boolean {
+  if (!channel.enabled) return false
+  return !validateChannelForTest(channel, true)
 }
 
 async function testChannel(channel: ChannelDraft, send: boolean) {
@@ -1566,6 +1599,10 @@ onUnmounted(() => {
 
 .si-settings__alert {
   margin-bottom: 0.75rem;
+}
+
+.si-settings__alert-inline {
+  margin: 0 0 0.85rem;
 }
 
 .si-settings__alert--sm {
