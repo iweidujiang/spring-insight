@@ -19,11 +19,16 @@
         </el-tag>
         <el-tag
           v-else
-          class="si-tag--control"
+          class="si-tag--control si-dashboard__status-link"
           type="warning"
           effect="plain"
           size="small"
           round
+          role="button"
+          tabindex="0"
+          title="查看当前时间窗内的错误链路"
+          @click="goErrorTraces()"
+          @keydown.enter="goErrorTraces()"
         >
           <el-icon class="me-1"><WarningFilled /></el-icon>{{ errorAnalysis.length }} 个服务需关注
         </el-tag>
@@ -150,7 +155,8 @@
           type="button"
           class="si-dashboard__kpi si-dashboard__kpi--lead"
           :class="{ 'is-alert': leadKpi.alert }"
-          @click="onKpiClick(leadKpi.to)"
+          :title="leadKpi.hint"
+          @click="onKpiClick(leadKpi)"
         >
           <span class="si-dashboard__kpi-figure">
             <span class="si-dashboard__kpi-value">{{ leadKpi.count }}</span>
@@ -164,7 +170,8 @@
             :key="stat.key"
             type="button"
             class="si-dashboard__kpi"
-            @click="onKpiClick(stat.to)"
+            :title="stat.hint"
+            @click="onKpiClick(stat)"
           >
             <span class="si-dashboard__kpi-figure">
               <span class="si-dashboard__kpi-value">{{ stat.count }}</span>
@@ -324,7 +331,8 @@
               <li
                 v-for="row in errorAnalysis.slice(0, 8)"
                 :key="'err-' + row.serviceName"
-                @click="goServiceDetail(row)"
+                :title="`查看 ${row.serviceName} 在当前时间窗内的错误链路`"
+                @click="goErrorTraces(row)"
               >
                 <span class="si-dashboard__rail-name" :title="row.serviceName">{{ row.serviceName }}</span>
                 <em class="si-dashboard__text--danger">{{ Number(row.errorRate || 0).toFixed(1) }}%</em>
@@ -468,9 +476,10 @@
               plain
               size="small"
               class="si-overview__rank-action"
-              @click="goErrors"
+              title="查看当前时间窗内的错误链路"
+              @click="goErrorTraces()"
             >
-              {{ errorAnalysis.length }} 个异常服务 · 错误分析
+              {{ errorAnalysis.length }} 个异常服务 · 查看错误链路
             </el-button>
           </div>
         </div>
@@ -814,8 +823,7 @@ const periodBullets = computed((): PeriodBullet[] => {
       tone: 'warn',
       run: () => goTraces({
         service: topErr.serviceName,
-        status: 'error',
-        ...(hours.value > 0 ? navWindowQuery() : {})
+        status: 'error'
       })
     })
   }
@@ -1035,22 +1043,45 @@ type DashKpi = {
   title: string
   count: string
   unit: string
-  to: string
+  hint: string
+  run: () => void
   alert?: boolean
 }
 
 const kpiStats = computed<DashKpi[]>(() => {
   const errorCount = errorAnalysis.value.length
   return [
-    { key: 'services', title: '监控服务', count: String(services.value.length), unit: '个', to: '/services' },
-    { key: 'spans', title: '链路总数', count: String(totalSpans.value), unit: '条', to: '/traces' },
-    { key: 'deps', title: '依赖关系', count: String(dependencies.value.length), unit: '条', to: '/topology' },
+    {
+      key: 'services',
+      title: '监控服务',
+      count: String(services.value.length),
+      unit: '个',
+      hint: '打开服务列表，并带上当前时间窗',
+      run: () => router.push({ path: '/services', query: navWindowQuery() })
+    },
+    {
+      key: 'spans',
+      title: '链路总数',
+      count: String(totalSpans.value),
+      unit: '条',
+      hint: '查看当前时间窗内的链路',
+      run: () => goTraces()
+    },
+    {
+      key: 'deps',
+      title: '依赖关系',
+      count: String(dependencies.value.length),
+      unit: '条',
+      hint: '打开拓扑，并带上当前时间窗',
+      run: () => router.push({ path: '/topology', query: navWindowQuery() })
+    },
     {
       key: 'errors',
       title: '异常服务',
       count: String(errorCount),
       unit: '个',
-      to: '/error-analysis',
+      hint: '查看当前时间窗内的错误链路',
+      run: () => goTraces({ status: 'error' }),
       alert: errorCount > 0
     }
   ]
@@ -1067,17 +1098,29 @@ const updateCurrentTime = () => {
   currentTime.value = new Date().toTimeString().split(' ')[0]
 }
 
-const onKpiClick = (to: string) => {
-  router.push(to)
+const onKpiClick = (stat: DashKpi) => {
+  stat.run()
 }
 
-const goTopology = () => router.push('/topology')
+const goTopology = () => router.push({ path: '/topology', query: navWindowQuery() })
 const navWindowQuery = () => mergeQuery({}, windowQueryPatch(observationWindow.value))
 
 const goJdbc = () => router.push({ path: '/jdbc', query: navWindowQuery() })
 const goRedis = () => router.push({ path: '/redis', query: navWindowQuery() })
-const goTraces = (query: Record<string, string> = {}) => router.push({ path: '/traces', query })
-const goErrors = () => router.push('/error-analysis')
+const goTraces = (extra: Record<string, string> = {}) => {
+  router.push({ path: '/traces', query: mergeQuery(navWindowQuery(), extra) })
+}
+const goErrors = () => router.push({ path: '/error-analysis', query: navWindowQuery() })
+
+/** 打开当前时间窗内的错误链路；带服务名时再按该服务筛选。 */
+const goErrorTraces = (row?: { serviceName?: string }) => {
+  const name = String(row?.serviceName || '').trim()
+  if (!name) {
+    goTraces({ status: 'error' })
+    return
+  }
+  goTraces({ service: name, status: 'error' })
+}
 const goSloSettings = () => router.push({ path: '/settings', query: { section: 'slo' } })
 
 const formatPct = (ratio: number) => `${(Number(ratio) * 100).toFixed(2)}%`
@@ -1818,6 +1861,9 @@ onUnmounted(() => {
 .si-dashboard__title .el-icon { color: var(--si-brand); }
 
 .si-dashboard__status { justify-self: center; }
+.si-dashboard__status-link {
+  cursor: pointer;
+}
 
 .si-dashboard__status :deep(.el-tag) {
   font-size: 0.88rem;
