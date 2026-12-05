@@ -1,0 +1,11 @@
+{
+  "name": "spring-insight-smoke",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.49.1"
+  }
+}

@@ -45,6 +45,17 @@ npm run build
 
 开发 Server 时也可用根目录 `compose.dev.yaml` 起监测中心；官方 `compose.yaml` 面向已发版镜像。
 
+控制台冒烟（监测中心已在跑；不纳入 `mvn verify`）：
+
+```bash
+cd scripts/smoke
+npm ci
+npx playwright install chromium
+npm run smoke
+```
+
+默认打开 `http://localhost:9966`。登录开启时用 `admin` / `1`，可用环境变量 `SI_BASE_URL`、`SI_UI_USERNAME`、`SI_UI_PASSWORD` 覆盖。开启了上报令牌时再设 `SI_INGEST_TOKEN`。脚本会先上报一条链路，再登录（若需要）、确认仪表盘，并点进该链路。
+
 ## Issue
 
 开 Issue 前请先搜是否已有同类问题。新建时请选用模板，并尽量写清：
