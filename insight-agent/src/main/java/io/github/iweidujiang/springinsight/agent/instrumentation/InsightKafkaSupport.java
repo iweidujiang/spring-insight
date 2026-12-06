@@ -5,6 +5,8 @@ import io.github.iweidujiang.springinsight.agent.context.TraceContext;
 import io.github.iweidujiang.springinsight.agent.context.W3cTracePropagator;
 import io.github.iweidujiang.springinsight.agent.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Header;
 import org.springframework.kafka.support.KafkaHeaders;
@@ -16,7 +18,11 @@ import java.util.Optional;
 import java.util.concurrent.CompletionStage;
 
 /**
- * Kafka 生产端追踪：CLIENT Span 不压栈，发送完成（含异步失败）后再决定是否上报。
+ * Kafka 追踪：生产端 CLIENT Span 不压栈；消费端 CONSUMER Span 压栈，作为监听方法里后续调用的父 Span。
+ * <p>
+ * 批量消费整批只打一个入口。只有本批每条记录都带 {@code traceparent} 且 Trace 相同才延续；
+ * 有的没有头、或 Trace 不一致时新开一条，避免把无关消息挂到其中一条生产链路上。
+ * </p>
  *
  * @author 苏渡苇
  * @since 2026-12-06
@@ -25,6 +31,7 @@ public final class InsightKafkaSupport {
 
     private static final ThreadLocal<TraceSpan> CURRENT_PUBLISH = new ThreadLocal<>();
     private static final ThreadLocal<InsightProperties> CURRENT_PROPS = new ThreadLocal<>();
+    private static final ThreadLocal<ConsumeState> CURRENT_CONSUME = new ThreadLocal<>();
     private static final int TOPIC_MAX = 120;
 
     private InsightKafkaSupport() {
@@ -45,11 +52,12 @@ public final class InsightKafkaSupport {
     }
 
     /**
-     * 清掉当前线程上的发送上下文。拦截器写完消息头后调用。
+     * 清掉当前线程上的发送与消费上下文。
      */
     public static void clearCurrent() {
         CURRENT_PUBLISH.remove();
         CURRENT_PROPS.remove();
+        CURRENT_CONSUME.remove();
     }
 
     /**
@@ -215,6 +223,203 @@ public final class InsightKafkaSupport {
         endPublish(span, null, props, listener, startMs);
     }
 
+    /**
+     * 开始单条消费。无追踪或开关关闭时返回 empty，不改动已有 Trace 栈。
+     *
+     * @param record 入站记录
+     * @param props  配置
+     * @return CONSUMER Span
+     */
+    public static Optional<TraceSpan> beginConsume(ConsumerRecord<?, ?> record, InsightProperties props) {
+        if (!consumeEnabled(props)) {
+            return Optional.empty();
+        }
+        String topic = record == null || record.topic() == null ? "" : record.topic();
+        RemotePick pick = RemotePick.none();
+        if (props.isHttpTracePropagationEnabled() && record != null) {
+            pick = pickFromHeader(header(record, W3cTracePropagator.TRACEPARENT_HEADER));
+        }
+        return openConsume(topic, 1, pick, props);
+    }
+
+    /**
+     * 开始一批消费。整批一个入口 Span。
+     *
+     * @param records 入站批次
+     * @param props   配置
+     * @return CONSUMER Span
+     */
+    public static Optional<TraceSpan> beginConsumeBatch(ConsumerRecords<?, ?> records, InsightProperties props) {
+        if (!consumeEnabled(props)) {
+            return Optional.empty();
+        }
+        int size = records == null ? 0 : records.count();
+        RemotePick pick = pickBatch(records, props);
+        return openConsume(singleTopic(records), size, pick, props);
+    }
+
+    /**
+     * 记下消费失败。真正上报留到 {@link #finishConsume(SpanReportingListener)}。
+     *
+     * @param error 监听方法抛出的异常
+     */
+    public static void noteConsumeFailure(Throwable error) {
+        ConsumeState state = CURRENT_CONSUME.get();
+        if (state != null && error != null && state.error == null) {
+            state.error = error;
+        }
+    }
+
+    /**
+     * 结束当前消费 Span 并上报。没有进行中的消费时不做任何事。
+     *
+     * @param listener 上报
+     */
+    public static void finishConsume(SpanReportingListener listener) {
+        ConsumeState state = CURRENT_CONSUME.get();
+        if (state == null) {
+            return;
+        }
+        CURRENT_CONSUME.remove();
+        endConsume(state.span, state.error, listener);
+    }
+
+    /**
+     * 结束消费 Span：成功和失败都上报，并清掉 Trace 栈。
+     *
+     * @param span     begin 返回的 Span
+     * @param error    异常；成功为 null
+     * @param listener 上报
+     */
+    public static void endConsume(Optional<TraceSpan> span, Throwable error, SpanReportingListener listener) {
+        try {
+            if (span == null || span.isEmpty()) {
+                return;
+            }
+            TraceSpan consumer = span.get();
+            if (error != null) {
+                if (!consumer.isFinished()) {
+                    consumer.finish("KAFKA_ERROR", error.getMessage() != null
+                            ? error.getMessage()
+                            : error.getClass().getSimpleName());
+                }
+            } else if (!consumer.isFinished()) {
+                consumer.finish();
+            }
+            report(listener, consumer);
+        } finally {
+            TraceContext.clear();
+        }
+    }
+
+    private static boolean consumeEnabled(InsightProperties props) {
+        return props != null && props.isEnabled() && props.isKafkaTracingEnabled();
+    }
+
+    private static Optional<TraceSpan> openConsume(String topic, int batchSize, RemotePick pick, InsightProperties props) {
+        if (TraceContext.getStackDepth() > 0) {
+            TraceContext.clear();
+        }
+        String name = topic == null ? "" : topic.trim();
+        String operation = StringUtils.hasText(name) ? "KAFKA CONSUME " + truncate(name) : "KAFKA CONSUME";
+        TraceSpan span = TraceContext.startSpan(
+                operation,
+                pick.traceId,
+                pick.parentSpanId,
+                pick.sampled,
+                props.getSampleRate());
+        span.setSpanKind("CONSUMER");
+        span.setComponent("KAFKA");
+        span.setRemoteService(StringUtils.hasText(name) ? truncate(name) : "kafka");
+        span.addTag("messaging.system", "kafka");
+        span.addTag("messaging.operation", "process");
+        if (StringUtils.hasText(name)) {
+            span.addTag("messaging.destination", truncate(name));
+        }
+        if (batchSize > 1) {
+            span.addTag("messaging.kafka.batch_size", Integer.toString(batchSize));
+        }
+        if (pick.batchTrace != null) {
+            span.addTag("messaging.kafka.batch_trace", pick.batchTrace);
+        }
+        if (pick.traceId != null) {
+            span.addTag("insight.propagation", "w3c");
+        }
+        Optional<TraceSpan> opened = Optional.of(span);
+        CURRENT_CONSUME.set(new ConsumeState(opened));
+        return opened;
+    }
+
+    private static RemotePick pickBatch(ConsumerRecords<?, ?> records, InsightProperties props) {
+        if (records == null || records.isEmpty() || props == null || !props.isHttpTracePropagationEnabled()) {
+            return RemotePick.batch("none");
+        }
+        String traceId = null;
+        String parentSpanId = null;
+        Boolean sampled = null;
+        int withHeader = 0;
+        for (ConsumerRecord<?, ?> record : records) {
+            RemotePick one = pickFromHeader(header(record, W3cTracePropagator.TRACEPARENT_HEADER));
+            if (one.traceId == null) {
+                continue;
+            }
+            withHeader++;
+            if (traceId == null) {
+                traceId = one.traceId;
+                parentSpanId = one.parentSpanId;
+                sampled = one.sampled;
+            } else if (!traceId.equals(one.traceId)) {
+                return RemotePick.batch("mixed");
+            }
+        }
+        if (withHeader == 0) {
+            return RemotePick.batch("none");
+        }
+        if (withHeader != records.count()) {
+            return RemotePick.batch("partial");
+        }
+        return RemotePick.continued(traceId, parentSpanId, sampled, "continued");
+    }
+
+    private static RemotePick pickFromHeader(String traceparent) {
+        Optional<W3cTracePropagator.RemoteContext> remote = W3cTracePropagator.parseTraceparent(traceparent);
+        if (remote.isEmpty()) {
+            return RemotePick.none();
+        }
+        W3cTracePropagator.RemoteContext context = remote.get();
+        return RemotePick.continued(context.traceId(), context.parentSpanId(), context.sampled(), null);
+    }
+
+    private static String header(ConsumerRecord<?, ?> record, String name) {
+        if (record == null || record.headers() == null || !StringUtils.hasText(name)) {
+            return null;
+        }
+        Header header = record.headers().lastHeader(name);
+        if (header == null || header.value() == null) {
+            return null;
+        }
+        String value = new String(header.value(), StandardCharsets.UTF_8).trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    private static String singleTopic(ConsumerRecords<?, ?> records) {
+        if (records == null || records.isEmpty()) {
+            return "";
+        }
+        String topic = null;
+        for (ConsumerRecord<?, ?> record : records) {
+            if (record == null || !StringUtils.hasText(record.topic())) {
+                continue;
+            }
+            if (topic == null) {
+                topic = record.topic();
+            } else if (!topic.equals(record.topic())) {
+                return "";
+            }
+        }
+        return topic == null ? "" : topic;
+    }
+
     private static void report(SpanReportingListener listener, TraceSpan span) {
         if (listener != null && span != null) {
             listener.reportSpan(TraceSpan.snapshot(span));
@@ -226,5 +431,43 @@ public final class InsightKafkaSupport {
             return value;
         }
         return value.substring(0, TOPIC_MAX) + "…";
+    }
+
+    private static final class ConsumeState {
+        private final Optional<TraceSpan> span;
+        private Throwable error;
+
+        private ConsumeState(Optional<TraceSpan> span) {
+            this.span = span;
+        }
+    }
+
+    /**
+     * 批量消费要不要延续上游 Trace。
+     */
+    private static final class RemotePick {
+        private final String traceId;
+        private final String parentSpanId;
+        private final Boolean sampled;
+        private final String batchTrace;
+
+        private RemotePick(String traceId, String parentSpanId, Boolean sampled, String batchTrace) {
+            this.traceId = traceId;
+            this.parentSpanId = parentSpanId;
+            this.sampled = sampled;
+            this.batchTrace = batchTrace;
+        }
+
+        private static RemotePick none() {
+            return new RemotePick(null, null, null, null);
+        }
+
+        private static RemotePick batch(String batchTrace) {
+            return new RemotePick(null, null, null, batchTrace);
+        }
+
+        private static RemotePick continued(String traceId, String parentSpanId, Boolean sampled, String batchTrace) {
+            return new RemotePick(traceId, parentSpanId, sampled, batchTrace);
+        }
     }
 }

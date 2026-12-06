@@ -1,5 +1,6 @@
 package io.github.iweidujiang.springinsight.agent.autoconfigure;
 
+import io.github.iweidujiang.springinsight.agent.instrumentation.InsightKafkaListenerInterceptors;
 import io.github.iweidujiang.springinsight.agent.instrumentation.InsightKafkaProxies;
 import io.github.iweidujiang.springinsight.agent.listener.SpanReportingListener;
 import lombok.extern.slf4j.Slf4j;
@@ -9,11 +10,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.AbstractKafkaListenerContainerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 
 /**
- * Kafka 生产端追踪：包装 {@link KafkaTemplate}，并向生产者工厂挂 {@code traceparent} 拦截器。
+ * Kafka 追踪：包装 {@link KafkaTemplate}，并向监听容器工厂挂消费拦截器。
  * <p>
  * 开启条件：{@code spring.insight.kafka-tracing-enabled=true}（默认关）。
  * </p>
@@ -40,7 +42,7 @@ public class InsightKafkaAutoConfiguration {
             return new BeanPostProcessor() {
             };
         }
-        log.info("[Kafka] 已启用 Kafka 生产追踪（慢发送阈值={}ms；消费端不采集）",
+        log.info("[Kafka] 已启用 Kafka 生产/消费追踪（慢发送阈值={}ms；消费入口始终尝试上报）",
                 properties.getKafkaSlowThresholdMs());
         return new InsightKafkaTracingPostProcessor(listener, properties);
     }
@@ -56,6 +58,10 @@ public class InsightKafkaAutoConfiguration {
 
         @Override
         public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+            if (bean instanceof AbstractKafkaListenerContainerFactory<?, ?, ?> factory) {
+                InsightKafkaListenerInterceptors.install(factory, listener, properties);
+                return bean;
+            }
             if (bean instanceof DefaultKafkaProducerFactory<?, ?> factory) {
                 InsightKafkaProxies.installHeaderInterceptor(factory);
                 return bean;

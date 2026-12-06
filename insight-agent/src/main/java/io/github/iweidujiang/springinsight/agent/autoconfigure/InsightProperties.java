@@ -145,11 +145,12 @@ public class InsightProperties {
     private long rabbitSlowThresholdMs = 0L;
 
     /**
-     * 是否启用 Kafka 生产端追踪（默认关）。
+     * 是否启用 Kafka 生产 / 消费追踪（默认关）。
      * <p>
-     * 包装 {@code KafkaTemplate} 的发送方法打 CLIENT Span；错误始终上报；成功仅当耗时 ≥
+     * 生产：包装 {@code KafkaTemplate} 的发送方法打 CLIENT Span；错误始终上报；成功仅当耗时 ≥
      * {@link #kafkaSlowThresholdMs}（阈值为 0 时成功也全报）。开启透传时向消息头写 {@code traceparent}。
-     * 消费端不在此开关内。
+     * 消费：挂接 Listener 容器工厂打 CONSUMER Span（压栈）。按条消费时每条一个入口，可从消息头延续同一条 Trace；
+     * 按批消费时整批一个入口，仅当本批每条记录都属于同一条 Trace 才延续，否则新开一条。
      * </p>
      */
     private boolean kafkaTracingEnabled = false;
