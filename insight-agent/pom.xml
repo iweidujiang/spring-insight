@@ -93,6 +93,14 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Kafka：provided+optional，仅宿主引入 spring-kafka 时启用生产端包装 -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+            <scope>provided</scope>
+            <optional>true</optional>
+        </dependency>
+
         <!-- AOP 支持（用于无侵入埋点） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -96,6 +96,7 @@ spring:
     # jdbc-slow-threshold-ms: 500
     # redis-tracing-enabled: true       # 慢命令 / 错误进「缓存」页
     # rabbit-tracing-enabled: true      # Rabbit 生产/消费 → 链路瀑布与「消息」页（不进服务拓扑）
+    # kafka-tracing-enabled: true       # Kafka 生产 → 链路瀑布（默认关；消费端尚未采集）
     jvm-metrics:
       enabled: true                     # 服务详情看堆 / GC / 线程曲线
 ```

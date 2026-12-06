@@ -91,6 +91,9 @@ public class InsightAgentAutoConfigurationImportSelector
         if (ClassUtils.isPresent("org.springframework.amqp.rabbit.core.RabbitTemplate", cl)) {
             imports.add(InsightRabbitAutoConfiguration.class.getName());
         }
+        if (ClassUtils.isPresent("org.springframework.kafka.core.KafkaTemplate", cl)) {
+            imports.add(InsightKafkaAutoConfiguration.class.getName());
+        }
         return imports.toArray(String[]::new);
     }
 

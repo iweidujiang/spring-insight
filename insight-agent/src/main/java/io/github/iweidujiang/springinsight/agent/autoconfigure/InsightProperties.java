@@ -145,6 +145,22 @@ public class InsightProperties {
     private long rabbitSlowThresholdMs = 0L;
 
     /**
+     * 是否启用 Kafka 生产端追踪（默认关）。
+     * <p>
+     * 包装 {@code KafkaTemplate} 的发送方法打 CLIENT Span；错误始终上报；成功仅当耗时 ≥
+     * {@link #kafkaSlowThresholdMs}（阈值为 0 时成功也全报）。开启透传时向消息头写 {@code traceparent}。
+     * 消费端不在此开关内。
+     * </p>
+     */
+    private boolean kafkaTracingEnabled = false;
+
+    /**
+     * Kafka 生产端慢发送阈值（毫秒）。成功且耗时低于阈值时不上报；{@code <=0} 表示成功也上报。
+     * <p>默认 0（开启追踪时成功发送也上报）；错误不受此限制。</p>
+     */
+    private long kafkaSlowThresholdMs = 0L;
+
+    /**
      * 是否将 Span / 上报队列指标桥接到宿主 {@code MeterRegistry}（Actuator / Prometheus）。
      * <p>仅当 classpath 存在 Micrometer 且容器中有 MeterRegistry 时生效；默认 true。</p>
      */

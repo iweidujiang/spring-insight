@@ -103,6 +103,20 @@
       "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
     },
     {
+      "name": "spring.insight.kafka-tracing-enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否启用 Kafka 生产端追踪。默认 false。包装 KafkaTemplate 的发送；错误始终上报，成功受 kafka-slow-threshold-ms 约束。开启 http-trace-propagation-enabled 时向消息头写 traceparent。不含消费端。",
+      "defaultValue": false,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
+    },
+    {
+      "name": "spring.insight.kafka-slow-threshold-ms",
+      "type": "java.lang.Long",
+      "description": "Kafka 生产端慢发送阈值（毫秒）。成功且低于阈值不上报；≤0 表示成功也全报。默认 0。错误不受此限制。",
+      "defaultValue": 0,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
+    },
+    {
       "name": "spring.insight.rabbit-slow-threshold-ms",
       "type": "java.lang.Long",
       "description": "Rabbit 生产端慢发布阈值（毫秒）。成功且低于阈值不上报；≤0 表示成功也全报。默认 0。消费端不受此限制。",
