@@ -51,6 +51,26 @@ public class InsightProperties {
     private String serviceInstance;
 
     /**
+     * 环境名，例如 {@code dev}、{@code test}、{@code prod}。
+     * <p>空则不上报。有值时写入心跳和 Span / JVM 批次；监测中心会把该值记到 Span 标签。按环境筛选尚未提供。</p>
+     */
+    private String env;
+
+    /**
+     * @return 去掉首尾空白后的环境名；空或过长时返回空串或截断到 64 字符
+     */
+    public String normalizedEnv() {
+        if (!StringUtils.hasText(env)) {
+            return "";
+        }
+        String value = env.trim();
+        if (value.length() <= 64) {
+            return value;
+        }
+        return value.substring(0, 64);
+    }
+
+    /**
      * 采样率（0.0 - 1.0）。头部采样：本地根 Trace 按此概率记录；入站 {@code traceparent} 跟随上游 flags；子 Span 继承父。
      * <p>默认 1.0（全采）；0 表示成功调用不上报。未采样 Span 仍可能创建，出站 flags 写 {@code 00}。
      * 错误 Span 是否仍上报见 {@link #alwaysSampleErrors}。</p>

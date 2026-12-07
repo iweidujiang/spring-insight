@@ -1,6 +1,7 @@
 package io.github.iweidujiang.springinsight.agent.model;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 
 import java.time.Instant;
@@ -27,6 +28,12 @@ public class JvmMetricBatchReport {
 
     /** 上报协议号 */
     private String protocol;
+
+    /**
+     * 环境名。未配置时不出现在 JSON 里。
+     */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private String env;
 
     /** 上报时间 */
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", timezone = "UTC")
