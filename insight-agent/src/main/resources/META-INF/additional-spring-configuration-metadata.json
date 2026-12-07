@@ -110,6 +110,20 @@
       "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
     },
     {
+      "name": "spring.insight.scheduled-tracing-enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否为 @Scheduled 建立链路。默认 false。开启后错误始终上报，成功受 scheduled-slow-threshold-ms 约束。操作名形如 SCHEDULED 类名.方法名，可在链路列表搜索。需要容器中有 TaskScheduler（Spring Boot 在 @EnableScheduling 时会提供）。Agent 自身心跳与 JVM 上报不记录。",
+      "defaultValue": false,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
+    },
+    {
+      "name": "spring.insight.scheduled-slow-threshold-ms",
+      "type": "java.lang.Long",
+      "description": "定时任务慢调用阈值（毫秒）。成功且低于阈值不上报；≤0 表示成功也全报。默认 0。错误不受此限制。",
+      "defaultValue": 0,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
+    },
+    {
       "name": "spring.insight.kafka-slow-threshold-ms",
       "type": "java.lang.Long",
       "description": "Kafka 生产端慢发送阈值（毫秒）。成功且低于阈值不上报；≤0 表示成功也全报。默认 0。错误不受此限制。",

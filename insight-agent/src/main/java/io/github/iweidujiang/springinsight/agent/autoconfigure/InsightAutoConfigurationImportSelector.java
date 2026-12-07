@@ -104,6 +104,9 @@ public class InsightAutoConfigurationImportSelector implements DeferredImportSel
         if (ClassUtils.isPresent("org.springframework.kafka.core.KafkaTemplate", cl)) {
             imports.add(InsightKafkaAutoConfiguration.class.getName());
         }
+        if (ClassUtils.isPresent("org.springframework.scheduling.TaskScheduler", cl)) {
+            imports.add(InsightScheduledAutoConfiguration.class.getName());
+        }
 
         // 仅当业务仍依赖 all-in-one starter 时导入；纯 agent-starter 场景跳过
         if (InsightWebStackDetect.isPresent(SPRING_INSIGHT_ALL_IN_ONE, beanClassLoader)) {

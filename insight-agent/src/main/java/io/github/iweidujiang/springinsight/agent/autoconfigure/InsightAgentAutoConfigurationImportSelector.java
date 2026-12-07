@@ -94,6 +94,9 @@ public class InsightAgentAutoConfigurationImportSelector
         if (ClassUtils.isPresent("org.springframework.kafka.core.KafkaTemplate", cl)) {
             imports.add(InsightKafkaAutoConfiguration.class.getName());
         }
+        if (ClassUtils.isPresent("org.springframework.scheduling.TaskScheduler", cl)) {
+            imports.add(InsightScheduledAutoConfiguration.class.getName());
+        }
         return imports.toArray(String[]::new);
     }
 
