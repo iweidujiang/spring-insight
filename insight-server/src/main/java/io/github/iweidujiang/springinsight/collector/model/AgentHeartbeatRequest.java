@@ -27,6 +27,9 @@ public class AgentHeartbeatRequest {
     /** 上报协议号（可空） */
     private String protocol;
 
+    /** 环境名（可空；旧客户端不带此字段） */
+    private String env;
+
     /** 上报队列丢弃累计（可空） */
     private Long queueDropped;
 

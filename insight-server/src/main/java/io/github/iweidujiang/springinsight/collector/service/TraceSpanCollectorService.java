@@ -7,6 +7,7 @@ import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StopWatch;
+import org.springframework.util.StringUtils;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -148,6 +149,7 @@ public class TraceSpanCollectorService {
         List<TraceSpan> result = new ArrayList<>();
         String serviceName = request.getServiceName();
         String serviceInstance = request.getServiceInstance();
+        String env = normalizeEnv(request.getEnv());
 
         for (TraceSpan span : request.getSpans()) {
             try {
@@ -157,6 +159,9 @@ public class TraceSpanCollectorService {
                 }
                 if (span.getServiceInstance() == null || span.getServiceInstance().trim().isEmpty()) {
                     span.setServiceInstance(serviceInstance);
+                }
+                if (!env.isEmpty() && (span.getTags() == null || !StringUtils.hasText(span.getTags().get("insight.env")))) {
+                    span.addTag("insight.env", env);
                 }
 
                 // 清理和补充单个Span
@@ -177,6 +182,21 @@ public class TraceSpanCollectorService {
         }
 
         return result;
+    }
+
+    /**
+     * @param raw 上报里的环境名
+     * @return 去掉空白后的值；空则返回空串，超长截到 64 字符
+     */
+    private static String normalizeEnv(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return "";
+        }
+        String value = raw.trim();
+        if (value.length() <= 64) {
+            return value;
+        }
+        return value.substring(0, 64);
     }
 
     /**

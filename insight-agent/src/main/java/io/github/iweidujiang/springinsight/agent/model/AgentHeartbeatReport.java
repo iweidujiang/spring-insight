@@ -1,6 +1,7 @@
 package io.github.iweidujiang.springinsight.agent.model;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 
 import java.time.Instant;
@@ -25,6 +26,12 @@ public class AgentHeartbeatReport {
 
     /** 上报协议号 */
     private String protocol;
+
+    /**
+     * 环境名。未配置时不出现在 JSON 里。
+     */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private String env;
 
     /**
      * 上报队列因满而丢弃的累计次数（可选；未开启 drop-stats 时为 null）。

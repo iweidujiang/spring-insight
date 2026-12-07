@@ -146,6 +146,7 @@ public class HttpInsightBatchSink implements InsightBatchSink {
         report.setServiceName(properties.getServiceName());
         report.setServiceInstance(resolveServiceInstance());
         fillAgentMeta(report);
+        applyEnv(report);
         // 随机 batchId：便于服务端日志关联；当前服务端未做去重
         report.setBatchId(UUID.randomUUID().toString());
         report.addAllSpans(spans);
@@ -198,6 +199,10 @@ public class HttpInsightBatchSink implements InsightBatchSink {
         report.setServiceInstance(resolveServiceInstance());
         report.setAgentVersion(AgentBuildInfo.agentVersion());
         report.setProtocol(AgentBuildInfo.protocol());
+        String env = properties.normalizedEnv();
+        if (!env.isEmpty()) {
+            report.setEnv(env);
+        }
         report.setBatchId(UUID.randomUUID().toString());
         report.addAllMetrics(metrics);
 
@@ -304,6 +309,23 @@ public class HttpInsightBatchSink implements InsightBatchSink {
         metadata.setAgentVersion(version);
         metadata.setSdkVersion(version);
         metadata.setProtocolVersion(protocol);
+    }
+
+    /**
+     * 配置了环境名时写入批次，并同步 metadata。
+     *
+     * @param report Span 批次
+     */
+    private void applyEnv(TraceBatchReport report) {
+        String env = properties.normalizedEnv();
+        if (env.isEmpty()) {
+            return;
+        }
+        report.setEnv(env);
+        TraceBatchReport.Metadata metadata = report.getMetadata();
+        if (metadata != null) {
+            metadata.setEnvironment(env);
+        }
     }
 
     /**

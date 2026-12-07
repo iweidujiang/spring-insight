@@ -31,6 +31,9 @@ public class JvmMetricBatchRequest {
     /** 上报协议号（可空） */
     private String protocol;
 
+    /** 环境名（可空；旧客户端不带此字段） */
+    private String env;
+
     /** 批次 ID */
     private String batchId;
 
