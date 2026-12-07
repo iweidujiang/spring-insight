@@ -119,7 +119,7 @@ public class TraceContext {
                     span.getTraceId(), span.getParentSpanId(), span.getSpanId(), operationName, span.isSampled());
         } else {
             span = new TraceSpan();
-            span.setSampled(TraceSampler.decide(sampleRate));
+            AdaptiveSampler.applyLocalRoot(span, sampleRate);
             log.debug("[追踪上下文] 创建根Span: traceId={}, spanId={}, operation={}, sampled={}",
                     span.getTraceId(), span.getSpanId(), operationName, span.isSampled());
         }

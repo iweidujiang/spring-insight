@@ -2,6 +2,7 @@ package io.github.iweidujiang.springinsight.agent.listener;
 
 import io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties;
 import io.github.iweidujiang.springinsight.agent.collector.AsyncSpanReporter;
+import io.github.iweidujiang.springinsight.agent.context.AdaptiveSampler;
 import io.github.iweidujiang.springinsight.agent.context.TraceSampler;
 import io.github.iweidujiang.springinsight.agent.micrometer.InsightMicrometerBridge;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
@@ -49,9 +50,14 @@ public class SpanReportingListener {
      */
     @PostConstruct
     public void init() {
-        log.info("[Span监听器] 初始化完成，已连接上报器，sample-rate={}，always-sample-errors={}，drop={}，force={}",
+        boolean adaptive = insightProperties != null && insightProperties.isAdaptiveSamplingEnabled();
+        double target = insightProperties != null ? insightProperties.getAdaptiveSamplingTargetPerSecond() : 50d;
+        AdaptiveSampler.configure(adaptive, target);
+        log.info("[Span监听器] 初始化完成，已连接上报器，sample-rate={}，always-sample-errors={}，adaptive={}，adaptive-target={}/s，drop={}，force={}",
                 insightProperties != null ? insightProperties.getSampleRate() : 1.0,
                 alwaysSampleErrors(),
+                adaptive,
+                target,
                 patternCount(dropPatterns()),
                 patternCount(forcePatterns()));
     }

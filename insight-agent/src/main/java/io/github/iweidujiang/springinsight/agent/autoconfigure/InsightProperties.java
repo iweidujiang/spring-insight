@@ -85,6 +85,21 @@ public class InsightProperties {
     private boolean alwaysSampleErrors = true;
 
     /**
+     * 是否在本地新链路过多时自动降低成功采样。默认关。
+     * <p>
+     * 只影响本进程新建的根链路；上游带来的采样决定保持不变。
+     * 错误是否仍上报见 {@link #alwaysSampleErrors}。
+     * </p>
+     */
+    private boolean adaptiveSamplingEnabled = false;
+
+    /**
+     * 每秒新建的本地根链路超过该数量后，成功采样按比例下降。默认 50。
+     * <p>{@code <=0} 表示不因流量降低采样。成功采样最低保留 1%（配置本身更低时不抬高）。</p>
+     */
+    private double adaptiveSamplingTargetPerSecond = 50d;
+
+    /**
      * 匹配则不上报的 Ant 模式（操作名、{@code http.path} 或操作名中的路径）。
      * <p>默认空，不改变采样。命中后连错误一并丢弃，并优先于 {@link #sampleForcePatterns}。
      * 例：{@code /internal/**}、{@code GET /health}、{@code DB *}。</p>

@@ -99,6 +99,7 @@ spring:
     # rabbit-tracing-enabled: true      # Rabbit 生产/消费 → 链路瀑布与「消息」页（不进服务拓扑）
     # kafka-tracing-enabled: true       # Kafka 生产/消费 → 链路瀑布（默认关；按批消费时整批一条，Trace 不一致则新开）
     # scheduled-tracing-enabled: true   # @Scheduled → 链路列表可搜 SCHEDULED 类名.方法名（默认关；失败总会上报，成功可按 scheduled-slow-threshold-ms 过滤）
+    # adaptive-sampling-enabled: true   # 每秒新链路过多时少报成功；错误仍优先。默认关，目标默认 50 条/秒
     jvm-metrics:
       enabled: true                     # 服务详情看堆 / GC / 线程曲线
 ```
