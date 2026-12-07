@@ -93,7 +93,7 @@ spring:
 spring:
   insight:
     # env: prod                         # 环境名，随心跳和链路上报；不填则不带。详情标签可见，还不能按环境筛选
-    jdbc-tracing-enabled: true          # 慢 SQL / 错误进「数据库」页
+    jdbc-tracing-enabled: true          # 慢 SQL / 错误进「数据库」页；应用有 MyBatis 时，SQL 链路会带上 Mapper 方法名
     # jdbc-slow-threshold-ms: 500
     # redis-tracing-enabled: true       # 慢命令 / 错误进「缓存」页
     # rabbit-tracing-enabled: true      # Rabbit 生产/消费 → 链路瀑布与「消息」页（不进服务拓扑）

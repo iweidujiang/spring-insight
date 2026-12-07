@@ -48,6 +48,7 @@ class InsightJdbcSupportTest {
     @AfterEach
     void tearDown() {
         TraceContext.clear();
+        InsightStatementNames.clear();
     }
 
     @Test
@@ -137,6 +138,23 @@ class InsightJdbcSupportTest {
         assertEquals("DB SELECT", captor.getValue().getOperationName());
         assertEquals("orders-db", captor.getValue().getRemoteService());
         assertEquals("SELECT", captor.getValue().getTags().get("db.sql_type"));
+        assertFalse(captor.getValue().getTags().containsKey("db.mapper"));
+    }
+
+    /**
+     * 当前线程有 MyBatis 语句名时，SQL 链路带上短名和完整编号。
+     */
+    @Test
+    void mapperName_copiedOntoSqlSpan() throws Exception {
+        properties.setJdbcSlowThresholdMs(0L);
+        TraceContext.startSpan("HTTP GET /x");
+        InsightStatementNames.push("com.example.order.OrderMapper.findById");
+        InsightJdbcSupport.traceExecute(
+                "SELECT id FROM orders", "orders-db", properties, listener, () -> true);
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        assertEquals("OrderMapper.findById", captor.getValue().getTags().get("db.mapper"));
+        assertEquals("com.example.order.OrderMapper.findById", captor.getValue().getTags().get("db.mapper.id"));
     }
 
     @Test

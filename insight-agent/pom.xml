@@ -101,6 +101,15 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- MyBatis：provided+optional，仅宿主引入 mybatis 时给 SQL 链路带上语句名 -->
+        <dependency>
+            <groupId>org.mybatis</groupId>
+            <artifactId>mybatis</artifactId>
+            <version>3.5.19</version>
+            <scope>provided</scope>
+            <optional>true</optional>
+        </dependency>
+
         <!-- AOP 支持（用于无侵入埋点） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

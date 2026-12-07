@@ -95,6 +95,9 @@ public class InsightAutoConfigurationImportSelector implements DeferredImportSel
         if (ClassUtils.isPresent("javax.sql.DataSource", cl)) {
             imports.add(InsightJdbcAutoConfiguration.class.getName());
         }
+        if (ClassUtils.isPresent("org.apache.ibatis.session.SqlSessionFactory", cl)) {
+            imports.add(InsightMyBatisAutoConfiguration.class.getName());
+        }
         if (ClassUtils.isPresent("org.springframework.data.redis.connection.RedisConnectionFactory", cl)) {
             imports.add(InsightRedisAutoConfiguration.class.getName());
         }
