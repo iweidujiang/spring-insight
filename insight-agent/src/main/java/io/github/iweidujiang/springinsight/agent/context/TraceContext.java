@@ -126,6 +126,7 @@ public class TraceContext {
 
         span.setOperationName(operationName);
         stack.push(span);
+        syncMdc();
 
         return span;
     }
@@ -148,6 +149,7 @@ public class TraceContext {
             } else {
                 log.trace("[追踪上下文] 尝试结束Span，但当前上下文栈为空");
             }
+            InsightTraceMdc.sync(null);
             return Optional.empty();
         }
 
@@ -157,6 +159,7 @@ public class TraceContext {
         log.debug("[追踪上下文] 结束Span: traceId={}, spanId={}, operation={}, duration={}ms",
                 span.getTraceId(), span.getSpanId(), span.getOperationName(), span.getDurationMs());
 
+        syncMdc();
         return Optional.of(span);
     }
 
@@ -191,6 +194,7 @@ public class TraceContext {
             }
         }
         SPAN_STACK.remove();
+        InsightTraceMdc.sync(null);
         log.debug("[追踪上下文] 已清除当前线程上下文");
     }
 
@@ -206,6 +210,11 @@ public class TraceContext {
             sb.append(span.getSpanId()).append("(").append(span.getOperationName()).append(")");
         }
         return sb.toString();
+    }
+
+    private static void syncMdc() {
+        Deque<TraceSpan> stack = SPAN_STACK.get();
+        InsightTraceMdc.sync(stack.isEmpty() ? null : stack.peek());
     }
 
     /**
@@ -243,9 +252,12 @@ public class TraceContext {
     public static void install(Snapshot snapshot) {
         if (snapshot == null || snapshot.isEmpty()) {
             SPAN_STACK.remove();
+            InsightTraceMdc.sync(null);
             return;
         }
-        SPAN_STACK.set(new ArrayDeque<>(snapshot.spans()));
+        Deque<TraceSpan> restored = new ArrayDeque<>(snapshot.spans());
+        SPAN_STACK.set(restored);
+        InsightTraceMdc.sync(restored.peek());
     }
 
     /**

@@ -191,6 +191,13 @@
       "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
     },
     {
+      "name": "spring.insight.mdc-enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否把当前链路编号写入日志上下文（traceId、spanId）。默认 true。日志里要看见，还需在日志格式中加上 %X{traceId}。关掉后不再写入。",
+      "defaultValue": true,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
+    },
+    {
       "name": "spring.insight.http-trace-propagation-enabled",
       "type": "java.lang.Boolean",
       "description": "是否在 HTTP 出入站透传 W3C traceparent（跨服务共享 TraceId）。与 context-propagation-enabled（线程池）独立。默认 true。已覆盖 Servlet/WebFlux 入站、RestTemplate/RestClient/OpenFeign/WebClient/Gateway 出站。",

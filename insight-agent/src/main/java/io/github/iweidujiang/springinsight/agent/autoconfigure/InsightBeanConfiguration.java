@@ -4,6 +4,7 @@ import io.github.iweidujiang.springinsight.agent.collector.AgentHeartbeatReporte
 import io.github.iweidujiang.springinsight.agent.collector.AsyncSpanReporter;
 import io.github.iweidujiang.springinsight.agent.collector.JvmMetricsCollector;
 import io.github.iweidujiang.springinsight.agent.collector.JvmMetricsReporter;
+import io.github.iweidujiang.springinsight.agent.context.InsightTraceMdc;
 import io.github.iweidujiang.springinsight.agent.context.TraceContext;
 import io.github.iweidujiang.springinsight.agent.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.micrometer.InsightMicrometerBridge;
@@ -164,9 +165,13 @@ public class InsightBeanConfiguration {
      */
     @Bean
     public ApplicationRunner insightTraceContextDiagnosticSync() {
+        TraceContext.setDiagnosticLogs(properties.isDiagnosticLogs());
+        InsightTraceMdc.setEnabled(properties.isMdcEnabled());
         return args -> {
             TraceContext.setDiagnosticLogs(properties.isDiagnosticLogs());
-            log.info("[Bean配置] TraceContext 诊断日志: {}", properties.isDiagnosticLogs());
+            InsightTraceMdc.setEnabled(properties.isMdcEnabled());
+            log.info("[Bean配置] TraceContext 诊断日志: {}，日志上下文: {}",
+                    properties.isDiagnosticLogs(), properties.isMdcEnabled());
         };
     }
 

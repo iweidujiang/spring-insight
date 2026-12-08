@@ -134,6 +134,12 @@ public class InsightProperties {
     private boolean httpTracePropagationEnabled = true;
 
     /**
+     * 是否把当前链路编号写进日志上下文（{@code traceId}、{@code spanId}）。
+     * <p>默认开。日志里要看见，还需在日志格式中加上 {@code %X{traceId}}。关掉后不再写入。</p>
+     */
+    private boolean mdcEnabled = true;
+
+    /**
      * 是否启用 JDBC 出站 CLIENT Span（DataSource 包装；默认关）。
      * <p>
      * 错误始终上报；成功仅当耗时 ≥ {@link #jdbcSlowThresholdMs}（阈值为 0 时成功也全报）。
