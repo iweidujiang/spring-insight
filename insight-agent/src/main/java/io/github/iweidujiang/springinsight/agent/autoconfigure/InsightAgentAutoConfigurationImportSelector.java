@@ -82,6 +82,9 @@ public class InsightAgentAutoConfigurationImportSelector
                 && ClassUtils.isPresent("org.springframework.boot.web.client.RestClientCustomizer", cl)) {
             imports.add(InsightRestClientAutoConfiguration.class.getName());
         }
+        if (ClassUtils.isPresent("okhttp3.OkHttpClient", cl)) {
+            imports.add(InsightOkHttpAutoConfiguration.class.getName());
+        }
         if (ClassUtils.isPresent("javax.sql.DataSource", cl)) {
             imports.add(InsightJdbcAutoConfiguration.class.getName());
         }
