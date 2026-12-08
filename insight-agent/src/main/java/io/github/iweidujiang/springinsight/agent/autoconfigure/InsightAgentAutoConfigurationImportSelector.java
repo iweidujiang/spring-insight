@@ -85,6 +85,9 @@ public class InsightAgentAutoConfigurationImportSelector
         if (ClassUtils.isPresent("okhttp3.OkHttpClient", cl)) {
             imports.add(InsightOkHttpAutoConfiguration.class.getName());
         }
+        if (ClassUtils.isPresent("java.net.http.HttpClient", cl)) {
+            imports.add(InsightJdkHttpClientAutoConfiguration.class.getName());
+        }
         if (ClassUtils.isPresent("javax.sql.DataSource", cl)) {
             imports.add(InsightJdbcAutoConfiguration.class.getName());
         }

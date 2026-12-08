@@ -100,7 +100,7 @@ spring:
     # kafka-tracing-enabled: true       # Kafka 生产/消费 → 链路瀑布（默认关；按批消费时整批一条，Trace 不一致则新开）
     # scheduled-tracing-enabled: true   # @Scheduled → 链路列表可搜 SCHEDULED 类名.方法名（默认关；失败总会上报，成功可按 scheduled-slow-threshold-ms 过滤）
     # adaptive-sampling-enabled: true   # 每秒新链路过多时少报成功；错误仍优先。默认关，目标默认 50 条/秒
-    # HTTP 追踪默认开。应用有 OkHttp 且客户端交给 Spring 容器时，出站调用会出现在链路里
+    # HTTP 追踪默认开。OkHttp 或 JDK HttpClient 交给 Spring 容器时，出站调用会出现在链路里
     # mdc-enabled: true                  # 默认开：处理请求时把链路编号放进日志上下文。关掉则不再写入
     jvm-metrics:
       enabled: true                     # 服务详情看堆 / GC / 线程曲线
