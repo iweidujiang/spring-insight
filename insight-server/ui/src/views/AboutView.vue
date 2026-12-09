@@ -60,8 +60,16 @@
             </dd>
           </div>
           <div>
-            <dt>构建时间</dt>
-            <dd>{{ buildTime }}</dd>
+            <dt>已存 Span</dt>
+            <dd class="si-about__num">{{ storedSpansLabel }}</dd>
+          </div>
+          <div>
+            <dt>已淘汰 Span</dt>
+            <dd class="si-about__num">{{ evictedSpansLabel }}</dd>
+          </div>
+          <div>
+            <dt>页面加载时间</dt>
+            <dd>{{ pageLoadTime }}</dd>
           </div>
           <div>
             <dt>GitHub</dt>
@@ -193,10 +201,12 @@ type ReportedAgentRow = {
 
 const route = useRoute()
 const currentTime = ref('')
-const buildTime = ref('')
+const pageLoadTime = ref('')
 const serverVersion = ref('…')
 const agentVersion = ref('…')
 const storageMode = ref('')
+const storedSpans = ref<number | null>(null)
+const evictedSpans = ref<number | null>(null)
 const copyHint = ref('')
 const compatSummary = ref('')
 const compatHint = ref('')
@@ -229,6 +239,13 @@ const storageHint = computed(() => {
   }
   return ''
 })
+
+function formatSpanCount(n: number | null): string {
+  return n == null ? '—' : n.toLocaleString('zh-CN')
+}
+
+const storedSpansLabel = computed(() => formatSpanCount(storedSpans.value))
+const evictedSpansLabel = computed(() => formatSpanCount(evictedSpans.value))
 
 const agentVersionForSnippet = computed(() => {
   const v = agentVersion.value.trim()
@@ -289,6 +306,8 @@ async function loadServerMeta() {
     agentVersion.value =
       data?.recommendedAgentVersion || data?.agentVersion || 'unknown'
     storageMode.value = data?.storageMode || ''
+    storedSpans.value = Number.isFinite(Number(data?.storedSpans)) ? Number(data.storedSpans) : null
+    evictedSpans.value = Number.isFinite(Number(data?.evictedSpans)) ? Number(data.evictedSpans) : null
     const compat = data?.compatibility
     compatSummary.value = String(compat?.summary || '')
     compatHint.value = String(compat?.hint || '')
@@ -302,6 +321,8 @@ async function loadServerMeta() {
   } catch {
     serverVersion.value = 'unknown'
     agentVersion.value = 'unknown'
+    storedSpans.value = null
+    evictedSpans.value = null
     compatSummary.value = ''
     compatHint.value = ''
     mismatchCount.value = 0
@@ -352,7 +373,7 @@ async function scrollToSetupHash() {
 }
 
 onMounted(() => {
-  buildTime.value = new Date().toLocaleString('zh-CN')
+  pageLoadTime.value = new Date().toLocaleString('zh-CN')
   updateCurrentTime()
   timeInterval = window.setInterval(updateCurrentTime, 1000)
   void loadServerMeta().then(() => scrollToSetupHash())
