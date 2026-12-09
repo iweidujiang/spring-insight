@@ -3,7 +3,7 @@
 面向 **Spring Boot 2.7 / Java 8+** 的轻量监测 Agent：业务侧加一个 Starter，把 Span 上报到监测中心，即可查看服务拓扑与调用链路。
 
 - 仓库分支：`2.7.x`
-- 当前版本：**`0.9.0-SNAPSHOT`**（与主线 Boot3 Agent 同号；Maven Central 最近已发布版仍是 **`0.8.0`**）
+- 当前版本：**`0.9.0`**（与主线 Boot3 Agent 同号）
 - 监测中心（Docker / jar）请使用同仓库 **`main`** 发布的 `insight-server`（推荐 **`≥ 2.1.0`**；心跳 / 版本配套需较新控制台；JVM 曲线需 Server 2.0.0+）
 
 ---
@@ -16,7 +16,7 @@
 <dependency>
   <groupId>io.github.iweidujiang</groupId>
   <artifactId>spring-insight-agent-starter-boot2</artifactId>
-  <version>0.9.0-SNAPSHOT</version>
+  <version>0.9.0</version>
 </dependency>
 ```
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-09
+
 ### 新增
 - **Kafka 生产与消费**（默认关）：生产出错总会上报，成功可按慢阈值过滤；开启透传时消费端可以接上同一条链路。按批消费时整批一条，各条链路不一致时另开一条
 - **定时任务**：失败可以出现在链路列表（默认关）。只使用容器里的任务调度器；自己新建线程池、不交给容器的任务看不到
@@ -12,8 +14,16 @@
 - **日志里的链路编号**（默认开）：处理请求时写入日志上下文。日志格式加上 `traceId` 才能看见
 
 ### 说明
-- 与主线 Boot3 Agent **`0.9.0-SNAPSHOT`** 同号；本分支只发 Boot2 坐标。尚未发布到 Maven Central，最近已发布版仍是 **`0.8.0`**
+- 与主线 Boot3 Agent **`0.9.0`** 同号；本分支只发 Boot2 坐标
+- 可直接升 Agent，不要求先升监测中心。Kafka、定时任务、OkHttp 的调用可在现有链路瀑布里看到。Java 8 没有 JDK HTTP 客户端，该项不生效
+- 按 Topic 汇总和按环境筛选要等下一版监测中心。旧监测中心会忽略环境名这个新字段
 - Kafka 需业务侧引入 Spring Kafka；定时任务、OkHttp、MyBatis 同样只在真正使用时生效
+
+### 坐标
+| 项 | 值 |
+|----|-----|
+| Starter | `io.github.iweidujiang:spring-insight-agent-starter-boot2:0.9.0` |
+| Agent | `io.github.iweidujiang:insight-agent-boot2:0.9.0` |
 
 ## [0.8.0] — 2026-11-30
 
