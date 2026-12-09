@@ -8,12 +8,14 @@
     <parent>
         <groupId>io.github.iweidujiang</groupId>
         <artifactId>spring-insight-parent</artifactId>
-        <version>2.4.0-SNAPSHOT</version>
+        <!-- 发 Central 时指已发布父 POM；发完后改回开发线 SNAPSHOT -->
+        <version>2.0.0</version>
+        <relativePath/>
     </parent>
 
     <artifactId>insight-agent</artifactId>
     <!-- 须与父 POM properties.agent.version 一致；无埋点变更不 bump -->
-    <version>0.9.0-SNAPSHOT</version>
+    <version>0.9.0</version>
     <name>Spring Insight Agent</name>
     <description>Spring Insight 数据采集代理</description>
 
