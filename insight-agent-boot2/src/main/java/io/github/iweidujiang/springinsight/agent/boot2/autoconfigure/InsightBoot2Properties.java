@@ -34,6 +34,14 @@ public class InsightBoot2Properties {
      */
     private boolean alwaysSampleErrors = true;
     /**
+     * 每秒新建的本地根链路过多时，少报成功。默认关。错误仍优先。
+     */
+    private boolean adaptiveSamplingEnabled = false;
+    /**
+     * 每秒新建的本地根链路超过该数量后，成功采样按比例下降。默认 50。{@code <=0} 表示不因流量降低采样。
+     */
+    private double adaptiveSamplingTargetPerSecond = 50d;
+    /**
      * 匹配则强制不上报的 Ant 模式（操作名、http.path 或操作名中的路径）。
      * 默认空，不改变采样。命中后连错误一并丢弃，并优先于 {@link #sampleForcePatterns}。
      */
@@ -48,6 +56,14 @@ public class InsightBoot2Properties {
      * <p>默认 true；已覆盖 Servlet/WebFlux 入站、RestTemplate/OpenFeign/WebClient/Gateway 出站。</p>
      */
     private boolean httpTracePropagationEnabled = true;
+    /**
+     * 环境名。空则不上报。有值时写入心跳和 Span / JVM 批次；监测中心会把该值记到 Span 标签。
+     */
+    private String env;
+    /**
+     * 处理请求时把当前链路编号写入日志上下文。默认开。关掉后不再写入这两个键。
+     */
+    private boolean mdcEnabled = true;
     /**
      * 是否启用 JDBC 出站 CLIENT Span（DataSource 包装；默认关）。
      * 错误始终上报；成功仅当耗时 ≥ {@link #jdbcSlowThresholdMs}（阈值为 0 时成功也全报）。
@@ -75,6 +91,23 @@ public class InsightBoot2Properties {
      * Rabbit 生产慢发布阈值（毫秒）。{@code <=0} 表示成功也上报。
      */
     private long rabbitSlowThresholdMs = 0L;
+    /**
+     * 是否启用 Kafka 生产 / 消费追踪（默认关）。
+     * 生产错误始终上报；成功受慢阈值约束。消费为入口，成功和失败都尝试上报。
+     */
+    private boolean kafkaTracingEnabled = false;
+    /**
+     * Kafka 生产端慢发送阈值（毫秒）。{@code <=0} 表示成功也上报。
+     */
+    private long kafkaSlowThresholdMs = 0L;
+    /**
+     * 是否为定时任务建立根 Span（默认关）。错误始终上报；成功受慢阈值约束。
+     */
+    private boolean scheduledTracingEnabled = false;
+    /**
+     * 定时任务慢调用阈值（毫秒）。{@code <=0} 表示成功也上报。
+     */
+    private long scheduledSlowThresholdMs = 0L;
     /** 是否桥接宿主 MeterRegistry（无 Micrometer/无 MeterRegistry 时自动跳过） */
     private boolean micrometerEnabled = true;
     private boolean diagnosticLogs = false;
@@ -281,6 +314,132 @@ public class InsightBoot2Properties {
      */
     public void setRabbitSlowThresholdMs(long rabbitSlowThresholdMs) {
         this.rabbitSlowThresholdMs = rabbitSlowThresholdMs;
+    }
+
+    /**
+     * @return 是否启用 Kafka 追踪
+     */
+    public boolean isKafkaTracingEnabled() {
+        return kafkaTracingEnabled;
+    }
+
+    /**
+     * @param kafkaTracingEnabled 是否启用 Kafka 追踪
+     */
+    public void setKafkaTracingEnabled(boolean kafkaTracingEnabled) {
+        this.kafkaTracingEnabled = kafkaTracingEnabled;
+    }
+
+    /**
+     * @return Kafka 慢发送阈值（毫秒）
+     */
+    public long getKafkaSlowThresholdMs() {
+        return kafkaSlowThresholdMs;
+    }
+
+    /**
+     * @param kafkaSlowThresholdMs 慢发送阈值；{@code <=0} 表示成功也上报
+     */
+    public void setKafkaSlowThresholdMs(long kafkaSlowThresholdMs) {
+        this.kafkaSlowThresholdMs = kafkaSlowThresholdMs;
+    }
+
+    /**
+     * @return 是否为定时任务建立根 Span
+     */
+    public boolean isScheduledTracingEnabled() {
+        return scheduledTracingEnabled;
+    }
+
+    /**
+     * @param scheduledTracingEnabled 是否追踪定时任务
+     */
+    public void setScheduledTracingEnabled(boolean scheduledTracingEnabled) {
+        this.scheduledTracingEnabled = scheduledTracingEnabled;
+    }
+
+    /**
+     * @return 定时任务慢调用阈值（毫秒）
+     */
+    public long getScheduledSlowThresholdMs() {
+        return scheduledSlowThresholdMs;
+    }
+
+    /**
+     * @param scheduledSlowThresholdMs 慢调用阈值；{@code <=0} 表示成功也上报
+     */
+    public void setScheduledSlowThresholdMs(long scheduledSlowThresholdMs) {
+        this.scheduledSlowThresholdMs = scheduledSlowThresholdMs;
+    }
+
+    /**
+     * @return 去掉首尾空白后的环境名；空或过长时返回空串或截断到 64 字符
+     */
+    public String normalizedEnv() {
+        if (!StringUtils.hasText(env)) {
+            return "";
+        }
+        String value = env.trim();
+        if (value.length() <= 64) {
+            return value;
+        }
+        return value.substring(0, 64);
+    }
+
+    /**
+     * @return 环境名原文
+     */
+    public String getEnv() {
+        return env;
+    }
+
+    /**
+     * @param env 环境名
+     */
+    public void setEnv(String env) {
+        this.env = env;
+    }
+
+    /**
+     * @return 是否把链路编号写入日志上下文
+     */
+    public boolean isMdcEnabled() {
+        return mdcEnabled;
+    }
+
+    /**
+     * @param mdcEnabled 是否写入日志上下文
+     */
+    public void setMdcEnabled(boolean mdcEnabled) {
+        this.mdcEnabled = mdcEnabled;
+    }
+
+    /**
+     * @return 是否按流量降低成功采样
+     */
+    public boolean isAdaptiveSamplingEnabled() {
+        return adaptiveSamplingEnabled;
+    }
+
+    /**
+     * @param adaptiveSamplingEnabled 是否开启自适应采样
+     */
+    public void setAdaptiveSamplingEnabled(boolean adaptiveSamplingEnabled) {
+        this.adaptiveSamplingEnabled = adaptiveSamplingEnabled;
+    }
+
+    /**
+     * @return 每秒本地根链路目标条数
+     */
+    public double getAdaptiveSamplingTargetPerSecond() {
+        return adaptiveSamplingTargetPerSecond;
+    }
+
+    /**
+     * @param adaptiveSamplingTargetPerSecond 每秒目标；{@code <=0} 表示不因流量降低采样
+     */
+    public void setAdaptiveSamplingTargetPerSecond(double adaptiveSamplingTargetPerSecond) {
+        this.adaptiveSamplingTargetPerSecond = adaptiveSamplingTargetPerSecond;
     }
 
     /**

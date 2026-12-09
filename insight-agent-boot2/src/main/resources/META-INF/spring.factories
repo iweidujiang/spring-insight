@@ -8,4 +8,9 @@ io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2RestTe
 io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2GatewayAutoConfiguration,\
 io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightJdbcAutoConfiguration,\
 io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightRedisAutoConfiguration,\
-io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightRabbitAutoConfiguration
+io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightRabbitAutoConfiguration,\
+io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightKafkaAutoConfiguration,\
+io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightScheduledAutoConfiguration,\
+io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightMyBatisAutoConfiguration,\
+io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightOkHttpAutoConfiguration,\
+io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightJdkHttpClientAutoConfiguration

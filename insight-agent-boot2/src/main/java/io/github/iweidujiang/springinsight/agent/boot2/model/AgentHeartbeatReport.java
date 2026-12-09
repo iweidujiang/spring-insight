@@ -1,6 +1,7 @@
 package io.github.iweidujiang.springinsight.agent.boot2.model;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.Instant;
 
@@ -16,6 +17,9 @@ public class AgentHeartbeatReport {
     private String serviceInstance;
     private String agentVersion;
     private String protocol;
+    /** 环境名；空则不出现在报文里 */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private String env;
     /** 上报队列因满而丢弃的累计次数（可选；未开启 drop-stats 时为 null） */
     private Long queueDropped;
     private Integer queueSize;
@@ -54,6 +58,14 @@ public class AgentHeartbeatReport {
 
     public void setProtocol(String protocol) {
         this.protocol = protocol;
+    }
+
+    public String getEnv() {
+        return env;
+    }
+
+    public void setEnv(String env) {
+        this.env = env;
     }
 
     public Long getQueueDropped() {

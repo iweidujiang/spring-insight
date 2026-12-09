@@ -3,7 +3,7 @@ package io.github.iweidujiang.springinsight.agent.boot2.instrumentation;
 import io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties;
 import io.github.iweidujiang.springinsight.agent.boot2.context.ReactiveTraceHolder;
 import io.github.iweidujiang.springinsight.agent.boot2.context.RemoteServiceResolver;
-import io.github.iweidujiang.springinsight.agent.boot2.context.TraceSampler;
+import io.github.iweidujiang.springinsight.agent.boot2.context.AdaptiveSampler;
 import io.github.iweidujiang.springinsight.agent.boot2.context.W3cTracePropagator;
 import io.github.iweidujiang.springinsight.agent.boot2.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.boot2.model.TraceSpan;
@@ -83,7 +83,7 @@ public class InsightBoot2GatewayTracingFilter implements GlobalFilter, Ordered {
         if (parent != null) {
             clientSpan.setSampled(parent.isSampled());
         } else {
-            clientSpan.setSampled(TraceSampler.decide(insightProperties.getSampleRate()));
+            AdaptiveSampler.applyLocalRoot(clientSpan, insightProperties.getSampleRate());
         }
         clientSpan.setSpanKind("CLIENT");
         clientSpan.setComponent("SpringCloudGateway");

@@ -9,6 +9,7 @@
 package io.github.iweidujiang.springinsight.agent.boot2.model;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -26,6 +27,10 @@ public class TraceBatchReport {
 
     /** 上报协议号 */
     private String protocol;
+
+    /** 环境名；空则不出现在报文里 */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private String env;
 
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", timezone = "UTC")
     private Instant reportTime = Instant.now();
@@ -53,6 +58,8 @@ public class TraceBatchReport {
     public void setAgentVersion(String agentVersion) { this.agentVersion = agentVersion; }
     public String getProtocol() { return protocol; }
     public void setProtocol(String protocol) { this.protocol = protocol; }
+    public String getEnv() { return env; }
+    public void setEnv(String env) { this.env = env; }
     public Instant getReportTime() { return reportTime; }
     public void setReportTime(Instant reportTime) { this.reportTime = reportTime; }
     public String getBatchId() { return batchId; }

@@ -5,6 +5,7 @@ import io.github.iweidujiang.springinsight.agent.boot2.collector.AgentHeartbeatR
 import io.github.iweidujiang.springinsight.agent.boot2.collector.AsyncSpanReporter;
 import io.github.iweidujiang.springinsight.agent.boot2.collector.JvmMetricsCollector;
 import io.github.iweidujiang.springinsight.agent.boot2.collector.JvmMetricsReporter;
+import io.github.iweidujiang.springinsight.agent.boot2.context.InsightTraceMdc;
 import io.github.iweidujiang.springinsight.agent.boot2.instrumentation.HttpRequestInterceptor;
 import io.github.iweidujiang.springinsight.agent.boot2.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.boot2.sink.HttpInsightBatchSink;
@@ -78,6 +79,7 @@ public class InsightBoot2AutoConfiguration {
         this.dropStatsProperties = dropStatsProperties;
         this.reporterProperties = reporterProperties;
         this.environment = environment;
+        InsightTraceMdc.setEnabled(properties.isMdcEnabled());
         properties.resolveServiceNameFromEnvironment(environment);
         if (!properties.validate()) {
             log.warn("[Spring Insight] 未解析到服务名，本次不采集。请配置 spring.application.name 或 spring.insight.service-name。");

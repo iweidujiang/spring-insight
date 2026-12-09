@@ -2,7 +2,7 @@ package io.github.iweidujiang.springinsight.agent.boot2.instrumentation;
 
 import io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties;
 import io.github.iweidujiang.springinsight.agent.boot2.context.ReactiveTraceHolder;
-import io.github.iweidujiang.springinsight.agent.boot2.context.TraceSampler;
+import io.github.iweidujiang.springinsight.agent.boot2.context.AdaptiveSampler;
 import io.github.iweidujiang.springinsight.agent.boot2.context.W3cTracePropagator;
 import io.github.iweidujiang.springinsight.agent.boot2.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.boot2.model.TraceSpan;
@@ -94,11 +94,11 @@ public class ReactiveInsightWebFilter implements WebFilter {
                 span.addTag("insight.propagation", "w3c");
             } else {
                 span = new TraceSpan();
-                span.setSampled(TraceSampler.decide(insightProperties.getSampleRate()));
+                AdaptiveSampler.applyLocalRoot(span, insightProperties.getSampleRate());
             }
         } else {
             span = new TraceSpan();
-            span.setSampled(TraceSampler.decide(insightProperties.getSampleRate()));
+            AdaptiveSampler.applyLocalRoot(span, insightProperties.getSampleRate());
         }
 
         span.setOperationName(operationName);

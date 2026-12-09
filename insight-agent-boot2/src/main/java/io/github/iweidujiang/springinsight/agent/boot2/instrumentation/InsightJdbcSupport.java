@@ -223,6 +223,16 @@ public final class InsightJdbcSupport {
             span.addTag("db.sql", truncated);
         }
         span.addTag("db.sql_type", type);
+        String mapperId = InsightStatementNames.currentId();
+        if (StringUtils.hasText(mapperId)) {
+            String mapper = InsightStatementNames.shortName(mapperId);
+            if (StringUtils.hasText(mapper)) {
+                span.addTag("db.mapper", mapper);
+            }
+            if (!mapperId.equals(mapper)) {
+                span.addTag("db.mapper.id", mapperId);
+            }
+        }
 
         long start = System.currentTimeMillis();
         try {

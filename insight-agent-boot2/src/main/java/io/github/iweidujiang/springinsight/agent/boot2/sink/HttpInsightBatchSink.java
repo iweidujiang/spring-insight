@@ -84,6 +84,7 @@ public class HttpInsightBatchSink implements InsightBatchSink {
         report.setBatchId(UUID.randomUUID().toString());
         report.addAllSpans(spans);
         fillAgentMeta(report);
+        applyEnv(report);
 
         postJson(spansBatchUrl, report, spans.size(), "Span");
     }
@@ -103,6 +104,10 @@ public class HttpInsightBatchSink implements InsightBatchSink {
         report.setServiceInstance(resolveServiceInstance());
         report.setAgentVersion(AgentBuildInfo.agentVersion());
         report.setProtocol(AgentBuildInfo.protocol());
+        String env = properties.normalizedEnv();
+        if (!env.isEmpty()) {
+            report.setEnv(env);
+        }
         report.setBatchId(UUID.randomUUID().toString());
         report.addAllMetrics(metrics);
         postJson(jvmMetricsBatchUrl, report, metrics.size(), "JVM");
@@ -235,6 +240,23 @@ public class HttpInsightBatchSink implements InsightBatchSink {
         metadata.setAgentVersion(version);
         metadata.setSdkVersion(version);
         metadata.setProtocolVersion(protocol);
+    }
+
+    /**
+     * 把配置的环境名写到批次顶层，并同步到 metadata，避免只写其中一处。
+     *
+     * @param report Span 批次
+     */
+    private void applyEnv(TraceBatchReport report) {
+        String env = properties.normalizedEnv();
+        if (env.isEmpty()) {
+            return;
+        }
+        report.setEnv(env);
+        TraceBatchReport.Metadata metadata = report.getMetadata();
+        if (metadata != null) {
+            metadata.setEnvironment(env);
+        }
     }
 
     /**

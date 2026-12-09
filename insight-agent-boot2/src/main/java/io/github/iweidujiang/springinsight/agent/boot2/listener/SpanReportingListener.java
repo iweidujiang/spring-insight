@@ -2,6 +2,7 @@ package io.github.iweidujiang.springinsight.agent.boot2.listener;
 
 import io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties;
 import io.github.iweidujiang.springinsight.agent.boot2.collector.AsyncSpanReporter;
+import io.github.iweidujiang.springinsight.agent.boot2.context.AdaptiveSampler;
 import io.github.iweidujiang.springinsight.agent.boot2.context.TraceSampler;
 import io.github.iweidujiang.springinsight.agent.boot2.micrometer.InsightMicrometerBridge;
 import io.github.iweidujiang.springinsight.agent.boot2.model.TraceSpan;
@@ -47,6 +48,11 @@ public class SpanReportingListener {
         this.asyncSpanReporter = asyncSpanReporter;
         this.micrometerBridge = micrometerBridge;
         this.insightProperties = insightProperties;
+        if (insightProperties != null) {
+            AdaptiveSampler.configure(
+                    insightProperties.isAdaptiveSamplingEnabled(),
+                    insightProperties.getAdaptiveSamplingTargetPerSecond());
+        }
     }
 
     /**

@@ -94,6 +94,10 @@ public class AgentHeartbeatReporter {
         report.setServiceInstance(resolveServiceInstance());
         report.setAgentVersion(AgentBuildInfo.agentVersion());
         report.setProtocol(AgentBuildInfo.protocol());
+        String env = properties.normalizedEnv();
+        if (!env.isEmpty()) {
+            report.setEnv(env);
+        }
         report.setTimestamp(Instant.now());
         if (dropStatsEnabled) {
             AsyncSpanReporter reporter = spanReporterProvider != null

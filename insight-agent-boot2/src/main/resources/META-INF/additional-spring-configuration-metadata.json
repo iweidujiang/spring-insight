@@ -142,6 +142,61 @@
       "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
     },
     {
+      "name": "spring.insight.env",
+      "type": "java.lang.String",
+      "description": "环境名。空则不上报。有值时写入心跳和 Span / JVM 批次。",
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.mdc-enabled",
+      "type": "java.lang.Boolean",
+      "description": "处理请求时把当前链路编号写入日志上下文。默认 true。日志格式需包含 %X{traceId} 才能看见。",
+      "defaultValue": true,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.adaptive-sampling-enabled",
+      "type": "java.lang.Boolean",
+      "description": "每秒新建的本地根链路过多时少报成功。默认 false。不改变上游已经带来的追踪头，错误仍优先。",
+      "defaultValue": false,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.adaptive-sampling-target-per-second",
+      "type": "java.lang.Double",
+      "description": "自适应采样每秒本地根链路目标。默认 50。<=0 表示不因流量降低采样。",
+      "defaultValue": 50,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.kafka-tracing-enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否启用 Kafka 生产/消费追踪。默认 false。生产错误始终上报；消费为入口语义始终尝试上报。",
+      "defaultValue": false,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.kafka-slow-threshold-ms",
+      "type": "java.lang.Long",
+      "description": "Kafka 生产慢发送阈值（毫秒）。成功且低于阈值不上报；<=0 表示成功也上报。默认 0。",
+      "defaultValue": 0,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.scheduled-tracing-enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否为定时任务建立根 Span。默认 false。错误始终上报。",
+      "defaultValue": false,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.scheduled-slow-threshold-ms",
+      "type": "java.lang.Long",
+      "description": "定时任务慢调用阈值（毫秒）。成功且低于阈值不上报；<=0 表示成功也上报。默认 0。",
+      "defaultValue": 0,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
       "name": "spring.insight.micrometer-enabled",
       "type": "java.lang.Boolean",
       "description": "是否将 Span/上报队列桥接到宿主 MeterRegistry（无 Micrometer 或无 Registry 时自动跳过）。",

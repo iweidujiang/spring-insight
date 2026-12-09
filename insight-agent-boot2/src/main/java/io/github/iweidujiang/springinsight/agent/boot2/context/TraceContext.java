@@ -84,10 +84,11 @@ public final class TraceContext {
             span.setSampled(remoteSampled == null || remoteSampled);
         } else {
             span = new TraceSpan();
-            span.setSampled(TraceSampler.decide(sampleRate));
+            AdaptiveSampler.applyLocalRoot(span, sampleRate);
         }
         span.setOperationName(operationName);
         stack.push(span);
+        syncMdc();
         return span;
     }
 
@@ -98,10 +99,12 @@ public final class TraceContext {
     public static Optional<TraceSpan> endSpan(String errorCode, String errorMessage) {
         Deque<TraceSpan> stack = SPAN_STACK.get();
         if (stack.isEmpty()) {
+            InsightTraceMdc.sync(null);
             return Optional.empty();
         }
         TraceSpan span = stack.pop();
         span.finish(errorCode, errorMessage);
+        syncMdc();
         return Optional.of(span);
     }
 
@@ -123,6 +126,7 @@ public final class TraceContext {
             }
         }
         SPAN_STACK.remove();
+        InsightTraceMdc.sync(null);
     }
 
     /**
@@ -148,9 +152,12 @@ public final class TraceContext {
     public static void install(Snapshot snapshot) {
         if (snapshot == null || snapshot.isEmpty()) {
             SPAN_STACK.remove();
+            InsightTraceMdc.sync(null);
             return;
         }
-        SPAN_STACK.set(new ArrayDeque<TraceSpan>(snapshot.spans()));
+        Deque<TraceSpan> restored = new ArrayDeque<TraceSpan>(snapshot.spans());
+        SPAN_STACK.set(restored);
+        InsightTraceMdc.sync(restored.peek());
     }
 
     /**
@@ -188,5 +195,10 @@ public final class TraceContext {
         Deque<TraceSpan> spans() {
             return spans;
         }
+    }
+
+    private static void syncMdc() {
+        Deque<TraceSpan> stack = SPAN_STACK.get();
+        InsightTraceMdc.sync(stack.isEmpty() ? null : stack.peek());
     }
 }
