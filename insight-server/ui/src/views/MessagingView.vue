@@ -23,6 +23,7 @@
     <SiAlert v-if="loadError" tone="danger" class="si-msg__alert">{{ loadError }}</SiAlert>
     <SiAlert v-else-if="focusDestination" tone="info" class="si-msg__alert">
       正在查看同类消息：
+      <span v-if="focusSystem" class="si-msg-op-type">{{ systemLabel(focusSystem) }}</span>
       <code class="si-msg-focus" :title="focusDestination">{{ focusDestination }}</code>
       <template v-if="focusOperation">
         · <span class="si-msg-op-type">{{ focusOperation }}</span>
@@ -254,16 +255,20 @@ const summary = ref<MessagingSummary | null>(null)
 /** 从链路「同类消息」或 URL 带入的目的地 / 操作聚焦 */
 const focusDestination = ref('')
 const focusOperation = ref('')
+const focusSystem = ref('')
+
+const matchesFocusSystem = (system?: string) =>
+  !focusSystem.value || system === focusSystem.value
 
 const displayedDestinations = computed(() => {
-  const rows = summary.value?.byDestination || []
+  const rows = (summary.value?.byDestination || []).filter((r) => matchesFocusSystem(r.system))
   const dest = focusDestination.value
   if (!dest) return rows
   return rows.filter((r) => r.destination === dest)
 })
 
 const displayedOperations = computed(() => {
-  let rows = summary.value?.byOperation || []
+  let rows = (summary.value?.byOperation || []).filter((r) => matchesFocusSystem(r.system))
   const op = focusOperation.value
   const dest = focusDestination.value
   if (op) {
@@ -300,7 +305,7 @@ const showKafkaSection = computed(
 )
 
 const displayedRecent = computed(() => {
-  let rows = summary.value?.recent || []
+  let rows = (summary.value?.recent || []).filter((r) => matchesFocusSystem(r.system))
   const dest = focusDestination.value
   const op = focusOperation.value
   if (dest) {
@@ -415,7 +420,8 @@ const syncQueryToRoute = () => {
       ...windowQueryPatch(observationWindow.value),
       service: selectedService.value || null,
       destination: focusDestination.value || null,
-      operation: focusOperation.value || null
+      operation: focusOperation.value || null,
+      system: focusSystem.value || null
     })
   })
 }
@@ -425,11 +431,15 @@ const applyFocusFromRoute = () => {
   const op = route.query.operation
   focusDestination.value = typeof dest === 'string' ? dest.trim() : ''
   focusOperation.value = typeof op === 'string' ? op.trim().toLowerCase() : ''
+  const system = route.query.system
+  const raw = typeof system === 'string' ? system.trim().toLowerCase() : ''
+  focusSystem.value = raw === 'kafka' || raw === 'rabbitmq' ? raw : ''
 }
 
 const clearMessagingFocus = () => {
   focusDestination.value = ''
   focusOperation.value = ''
+  focusSystem.value = ''
   syncQueryToRoute()
 }
 
@@ -459,20 +469,25 @@ const operationKey = (row: OperationRow) => `${row.system}:${row.operation || '(
 const recentKey = (row: RecentRow, index: number) => `${row.spanId || row.traceId}-${index}`
 
 const destinationRowClass = (row: DestinationRow) =>
-  focusDestination.value && row.destination === focusDestination.value
+  focusDestination.value &&
+  row.destination === focusDestination.value &&
+  matchesFocusSystem(row.system)
     ? 'si-msg-row--focus'
     : undefined
 
 const operationRowClass = (row: OperationRow) =>
-  focusOperation.value && row.operation === focusOperation.value
+  focusOperation.value &&
+  row.operation === focusOperation.value &&
+  matchesFocusSystem(row.system)
     ? 'si-msg-row--focus'
     : undefined
 
 const recentRowClass = (row: RecentRow) => {
   const destHit = focusDestination.value && row.destination === focusDestination.value
   const opHit = focusOperation.value && row.operation === focusOperation.value
+  const systemHit = matchesFocusSystem(row.system)
   if (focusDestination.value || focusOperation.value) {
-    if ((!focusDestination.value || destHit) && (!focusOperation.value || opHit)) {
+    if (systemHit && (!focusDestination.value || destHit) && (!focusOperation.value || opHit)) {
       return 'si-msg-row--focus'
     }
   }
@@ -485,30 +500,34 @@ const onOperationClick = (row: OperationRow) => {
       row.sampleTraceId,
       row.sampleSpanId,
       row.sampleDestination || undefined,
-      row.operation
+      row.operation,
+      row.system
     )
   }
 }
 
 const onRecentClick = (row: RecentRow) => {
-  goTrace(row.traceId, row.spanId, row.destination || undefined, row.operation || undefined)
+  goTrace(row.traceId, row.spanId, row.destination || undefined, row.operation || undefined, row.system)
 }
 
 const goTrace = (
   traceId: string,
   spanId?: string,
   destination?: string,
-  operation?: string
+  operation?: string,
+  system?: string
 ) => {
   if (!traceId) return
   const dest = (destination || focusDestination.value || '').trim()
   const op = (operation || focusOperation.value || '').trim().toLowerCase()
+  const src = (system || focusSystem.value || '').trim().toLowerCase()
   const query = mergeQuery({}, {
     ...windowQueryPatch(observationWindow.value),
     ret: 'messaging',
     ...(spanId ? { span: spanId } : {}),
     ...(dest ? { destination: dest } : {}),
-    ...(op ? { operation: op } : {})
+    ...(op ? { operation: op } : {}),
+    ...(src === 'kafka' || src === 'rabbitmq' ? { system: src } : {})
   })
   router.push({
     name: 'trace-detail',

@@ -241,7 +241,7 @@
                       <div><dt>远端</dt><dd>{{ remoteLabel(selected) }}</dd></div>
                       <div v-if="selectedSql"><dt>SQL</dt><dd class="trace-selected__sql">{{ maskSql(selectedSql) }}</dd></div>
                       <div v-if="selectedMessagingDestination">
-                        <dt>目的地</dt>
+                        <dt>{{ selectedMessagingSystem === 'kafka' ? 'Topic' : '目的地' }}</dt>
                         <dd>{{ maskDestination(selectedMessagingDestination) }}</dd>
                       </div>
                       <div v-if="selectedMessagingOperation">
@@ -513,9 +513,10 @@ const troubleshootHints = computed(() => {
   }
   if (selectedMessagingDestination.value) {
     const op = selectedMessagingOperation.value || '消息'
+    const place = selectedMessagingSystem.value === 'kafka' ? 'Topic' : '目的地'
     hints.push({
       title: `消息 ${op}`,
-      detail: `目的地 ${selectedMessagingDestination.value}。可用「同类消息」回到消息页按目的地筛选。`
+      detail: `${place} ${selectedMessagingDestination.value}。可用「同类消息」回到消息页，只看这一处。`
     })
   }
   const redisSlow = spanTagValue(span, 'redis.slow')
@@ -544,10 +545,15 @@ const spanTagValue = (span: TraceSpanLike | null | undefined, key: string): stri
   return v == null ? '' : String(v).trim()
 }
 
-const isMessagingSpan = (span: TraceSpanLike | null | undefined): boolean => {
-  const c = String(span?.component || '').trim()
-  return c.toUpperCase() === 'RABBITMQ'
+const messagingSystemFromSpan = (span: TraceSpanLike | null | undefined): '' | 'kafka' | 'rabbitmq' => {
+  const c = String(span?.component || '').trim().toUpperCase()
+  if (c === 'KAFKA') return 'kafka'
+  if (c === 'RABBITMQ') return 'rabbitmq'
+  return ''
 }
+
+const isMessagingSpan = (span: TraceSpanLike | null | undefined): boolean =>
+  messagingSystemFromSpan(span) !== ''
 
 const messagingDestinationFromSpan = (span: TraceSpanLike | null | undefined): string => {
   if (!span || !isMessagingSpan(span)) return ''
@@ -561,10 +567,12 @@ const messagingOperationFromSpan = (span: TraceSpanLike | null | undefined): str
   const tagged = spanTagValue(span, 'messaging.operation')
   if (tagged) return tagged.toLowerCase()
   const op = String(span.operationName || '').trim().toUpperCase()
-  if (op.startsWith('RABBIT PRODUCE')) return 'publish'
-  if (op.startsWith('RABBIT CONSUME')) return 'process'
+  if (op.startsWith('RABBIT PRODUCE') || op.startsWith('KAFKA PRODUCE')) return 'publish'
+  if (op.startsWith('RABBIT CONSUME') || op.startsWith('KAFKA CONSUME')) return 'process'
   return ''
 }
+
+const selectedMessagingSystem = computed(() => messagingSystemFromSpan(selected.value))
 
 const selectedMessagingDestination = computed(() =>
   messagingDestinationFromSpan(selected.value)
@@ -859,6 +867,7 @@ const goSimilarMessaging = () => {
       ...windowQueryPatch(window),
       destination,
       operation: operation || null,
+      system: selectedMessagingSystem.value || null,
       service: service || null
     })
   })
@@ -886,6 +895,8 @@ const goBack = () => {
       typeof route.query.destination === 'string' ? route.query.destination.trim() : ''
     const operation =
       typeof route.query.operation === 'string' ? route.query.operation.trim() : ''
+    const system =
+      typeof route.query.system === 'string' ? route.query.system.trim().toLowerCase() : ''
     router.push({
       path: '/messaging',
       query: mergeQuery(route.query, {
@@ -893,7 +904,8 @@ const goBack = () => {
         ret: null,
         span: null,
         destination: destination || null,
-        operation: operation || null
+        operation: operation || null,
+        system: system === 'kafka' || system === 'rabbitmq' ? system : null
       })
     })
     return
@@ -905,7 +917,8 @@ const goBack = () => {
       span: null,
       fingerprint: null,
       destination: null,
-      operation: null
+      operation: null,
+      system: null
     })
   })
 }
