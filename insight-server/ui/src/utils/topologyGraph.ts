@@ -232,9 +232,14 @@ export function buildTopologyOption(
   const hasPathHighlight = pathEdges.size > 0 || pathNodes.size > 0
   const hasSelectionHighlight = !!(highlight.edge || highlight.node || hasPathHighlight)
   const messagingNodes = new Set<string>()
+  const messagingComponentByNode = new Map<string, string>()
   for (const dep of dependencies) {
     if (isMessagingDependency(dep) && dep.targetService) {
       messagingNodes.add(dep.targetService)
+      const component = String(dep.component || '').trim().toUpperCase()
+      if (component && !messagingComponentByNode.has(dep.targetService)) {
+        messagingComponentByNode.set(dep.targetService, component)
+      }
     }
   }
   const messagingEdgeColor = darkTech ? 'rgba(167, 139, 250, 0.85)' : '#7c3aed'
@@ -305,6 +310,7 @@ export function buildTopologyOption(
       value: dep.callCount,
       avgDuration: dep.avgDuration ?? 0,
       edgeKind: messaging ? 'messaging' : undefined,
+      component: dep.component,
       messagingOperation: dep.messagingOperation,
       label: {
         show: !compact || dependencies.length <= 12,
@@ -341,6 +347,7 @@ export function buildTopologyOption(
     const onUpstreamNode = pathNodes.has(name)
     const dimmed = hasSelectionHighlight && !nodeHit && !onSelectedEdge && !onUpstreamNode
     const messagingNode = messagingNodes.has(name)
+    const kafkaNode = messagingComponentByNode.get(name) === 'KAFKA'
     const health = healthBy?.[name]
     const errorCount = Number(errorBy[name]) || 0
     const color = messagingNode
@@ -399,7 +406,7 @@ export function buildTopologyOption(
         show: true,
         position: 'bottom' as const,
         distance: 8,
-        formatter: messagingNode ? `{b}\n消息` : '{b}',
+        formatter: messagingNode ? (kafkaNode ? '{b}\nKafka' : '{b}\n消息') : '{b}',
         fontSize: compact ? 10 : nodeHit || onSelectedEdge ? 13 : 12,
         fontWeight: nodeHit || onSelectedEdge ? 700 : 600,
         color: dimmed ? theme.muted : (darkTech ? 'rgba(255,255,255,0.9)' : theme.ink),
@@ -479,7 +486,9 @@ export function buildTopologyOption(
         if (params.dataType === 'edge' || params.data?.source != null) {
           const d = params.data
           const avg = d.avgDuration != null ? `<br/>平均耗时: ${d.avgDuration} ms` : ''
-          return `<div style="font-weight:700">${d.source} → ${d.target}</div>调用: ${d.value} 次${avg}<br/><span style="opacity:.75">点击选中 / 下钻链路</span>`
+          const kafka = String(d.component || '').toUpperCase() === 'KAFKA'
+          const kind = d.edgeKind === 'messaging' ? (kafka ? 'Kafka<br/>' : '消息<br/>') : ''
+          return `<div style="font-weight:700">${d.source} → ${d.target}</div>${kind}调用: ${d.value} 次${avg}<br/><span style="opacity:.75">点击选中 / 下钻链路</span>`
         }
         const spanHint = solo ? '本机 Span' : '关联调用'
         const d = params.data || {}

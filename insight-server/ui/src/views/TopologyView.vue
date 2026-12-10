@@ -223,7 +223,7 @@
             </h3>
 
             <template v-if="selection.kind === 'node' && selection.service">
-              <p class="si-topo-rail__kicker">{{ isMessagingNode(selection.service) ? '消息目的地' : '服务节点' }}</p>
+              <p class="si-topo-rail__kicker">{{ nodeKindLabel(selection.service) }}</p>
               <p class="si-topo-rail__name">{{ selection.service }}</p>
               <p
                 v-if="!isMessagingNode(selection.service) && getServicePresence(selection.service) === 'stale'"
@@ -579,6 +579,7 @@ type DepRow = {
   avgDuration?: number
   edgeKind?: string
   targetNodeKind?: string
+  component?: string
   messagingOperation?: string
 }
 
@@ -589,7 +590,7 @@ const depColumns: SiColumn<DepRow>[] = [
   {
     key: 'kind',
     label: '类型',
-    value: (row) => (isMessagingDependency(row) ? '消息' : '服务')
+    value: (row) => (isKafkaEdge(row) ? 'Kafka' : isMessagingDependency(row) ? '消息' : '服务')
   },
   { key: 'count', label: '调用次数', value: (row) => row.callCount ?? 0 },
   {
@@ -769,10 +770,24 @@ const healthLevelClass = (level: string) => {
 const findEdge = (source: string, target: string) =>
   dependencies.value.find((d) => d.sourceService === source && d.targetService === target)
 
+const isKafkaEdge = (edge: { component?: string } | null | undefined) =>
+  String(edge?.component || '').toUpperCase() === 'KAFKA'
+
 const isMessagingNode = (name: string) =>
   dependencies.value.some(
     (d) => isMessagingDependency(d) && d.targetService === name
   )
+
+const isKafkaNode = (name: string) =>
+  dependencies.value.some(
+    (d) => isMessagingDependency(d) && isKafkaEdge(d) && d.targetService === name
+  )
+
+const nodeKindLabel = (name: string) => {
+  if (isKafkaNode(name)) return 'Kafka Topic'
+  if (isMessagingNode(name)) return '消息目的地'
+  return '服务节点'
+}
 
 const isMessagingEdge = (source: string, target: string) =>
   isMessagingDependency(findEdge(source, target))
@@ -780,9 +795,14 @@ const isMessagingEdge = (source: string, target: string) =>
 const messagingEdgeOpLabel = (source: string, target: string) => {
   const edge = findEdge(source, target)
   if (!isMessagingDependency(edge)) return ''
-  if (edge?.messagingOperation === 'publish') return 'Rabbit 发布 → 交换机 / 路由'
-  if (edge?.messagingOperation === 'process') return 'Rabbit 消费 ← 队列'
-  return 'Rabbit 消息边'
+  const kafka = isKafkaEdge(edge)
+  if (edge?.messagingOperation === 'publish') {
+    return kafka ? 'Kafka 发布 → Topic' : 'Rabbit 发布 → 交换机 / 路由'
+  }
+  if (edge?.messagingOperation === 'process') {
+    return kafka ? 'Kafka 消费 ← Topic' : 'Rabbit 消费 ← 队列'
+  }
+  return kafka ? 'Kafka 消息边' : 'Rabbit 消息边'
 }
 
 const nodeCallCount = (name: string) => {

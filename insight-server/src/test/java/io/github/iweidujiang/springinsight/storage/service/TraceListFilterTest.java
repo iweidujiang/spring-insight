@@ -411,6 +411,58 @@ class TraceListFilterTest {
     }
 
     @Test
+    void serviceDependencies_showsKafkaTopicsAsMessagingNodesAndSkipsHotEdges() {
+        long now = System.currentTimeMillis();
+        TraceSpan http = span("sca-gateway", "t-kafka", "GET /call-kafka-roundtrip", true, now - 1_000, 200);
+        http.setSpanKind("CLIENT");
+        http.setComponent("SpringCloudGateway");
+        http.setRemoteService("sca-order");
+
+        TraceSpan produce = span("sca-order", "t-kafka", "KAFKA PRODUCE sca.demo.orders", true, now - 900, 5);
+        produce.setSpanKind("CLIENT");
+        produce.setComponent("KAFKA");
+        produce.setRemoteService("sca.demo.orders");
+        produce.setTags(Map.of("messaging.operation", "publish", "messaging.destination", "sca.demo.orders"));
+
+        TraceSpan consume = span("sca-user", "t-kafka", "KAFKA CONSUME sca.demo.orders", true, now - 800, 8);
+        consume.setSpanKind("CONSUMER");
+        consume.setComponent("KAFKA");
+        consume.setRemoteService("sca.demo.orders");
+        consume.setTags(Map.of("messaging.operation", "process", "messaging.destination", "sca.demo.orders"));
+
+        TraceSpanPersistenceService persistence = persistence(http, produce, consume);
+        List<Map<String, Object>> deps = persistence.getServiceDependencies(24);
+        assertEquals(3, deps.size());
+        Map<String, Object> httpEdge = deps.stream()
+                .filter(d -> "sca-order".equals(d.get("target_service")))
+                .findFirst()
+                .orElseThrow();
+        assertNull(httpEdge.get("edge_kind"));
+
+        Map<String, Object> publish = deps.stream()
+                .filter(d -> "sca-order".equals(d.get("source_service")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("sca.demo.orders", publish.get("target_service"));
+        assertEquals("messaging", publish.get("edge_kind"));
+        assertEquals("messaging", publish.get("target_node_kind"));
+        assertEquals("KAFKA", publish.get("component"));
+        assertEquals("publish", publish.get("messaging_operation"));
+
+        Map<String, Object> process = deps.stream()
+                .filter(d -> "sca-user".equals(d.get("source_service")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("process", process.get("messaging_operation"));
+
+        Map<String, Object> window = persistence.summarizeWindow(now - 3_600_000L, now + 1_000L, 10);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> hotEdges = (List<Map<String, Object>>) window.get("hotEdges");
+        assertEquals(1, hotEdges.size());
+        assertEquals("sca-order", hotEdges.get(0).get("targetService"));
+    }
+
+    @Test
     void pathPrefixFiltersRecentSummaries() {
         long now = System.currentTimeMillis();
         TraceSpanPersistenceService persistence = persistence(

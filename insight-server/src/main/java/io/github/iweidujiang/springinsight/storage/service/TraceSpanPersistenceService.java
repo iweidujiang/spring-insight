@@ -361,7 +361,7 @@ public class TraceSpanPersistenceService {
 
     /**
      * 服务间依赖边汇总（拓扑用）。
-     * <p>不含 {@code component=JDBC}/{@code REDIS}/{@code RABBITMQ}：库 / 缓存 / 消息目的地不进服务拓扑。</p>
+     * <p>不含 {@code component=JDBC}/{@code REDIS}/{@code RABBITMQ}。Kafka Topic 以消息节点进入拓扑，不计入热点依赖。</p>
      *
      * @param lastHours 时间窗口；{@code <=0} 不限
      * @return 依赖边汇总
@@ -405,6 +405,15 @@ public class TraceSpanPersistenceService {
             row.put("target_service", edge.targetService() != null ? edge.targetService() : "");
             row.put("call_count", edge.callCount());
             row.put("avg_duration", edge.durationSumMs() / (double) edge.callCount());
+            if (isKafkaComponentName(edge.component())) {
+                row.put("edge_kind", "messaging");
+                row.put("target_node_kind", "messaging");
+                row.put("component", "KAFKA");
+                String op = edge.messagingOperation();
+                if (op != null && !op.isBlank()) {
+                    row.put("messaging_operation", op.trim().toLowerCase(Locale.ROOT));
+                }
+            }
             long lastMs = edge.lastStartMs();
             if (lastMs > 0L) {
                 row.put("last_seen", Instant.ofEpochMilli(lastMs).truncatedTo(ChronoUnit.SECONDS).toString());
@@ -1594,7 +1603,7 @@ public class TraceSpanPersistenceService {
                 durationsByService.computeIfAbsent(name, x -> new ArrayList<>()).add(Math.max(0L, dur));
             }
             // 仪表盘热边：不含库 / 缓存 / 消息目的地
-            if (!isTopologyExcludedRemote(s) && !isMessagingComponent(s)) {
+            if (!isHotEdgeExcludedRemote(s)) {
                 String remote = s.getRemoteService();
                 if (remote != null && !remote.isBlank()) {
                     String src = name != null ? name : "";
@@ -1759,7 +1768,7 @@ public class TraceSpanPersistenceService {
             if (edge == null || edge.callCount() <= 0) {
                 continue;
             }
-            if (isTopologyExcludedComponent(edge.component()) || isMessagingComponentName(edge.component())) {
+            if (isHotEdgeExcludedComponent(edge.component())) {
                 continue;
             }
             Map<String, Object> row = new LinkedHashMap<>();
@@ -1848,7 +1857,7 @@ public class TraceSpanPersistenceService {
                 });
                 row.put("count", ((Number) row.get("count")).longValue() + 1L);
             }
-            if (!isTopologyExcludedRemote(s) && !isMessagingComponent(s)) {
+            if (!isHotEdgeExcludedRemote(s)) {
                 String remote = s.getRemoteService();
                 if (remote != null && !remote.isBlank()) {
                     String src = name != null ? name : "";
@@ -2232,7 +2241,7 @@ public class TraceSpanPersistenceService {
      * 不进入服务拓扑 / 热边的依赖（库、缓存、消息中间件目的地等基础设施）。
      * <p>
      * Rabbit 的交换机 / 队列名会写在 {@code remoteService}，但不是业务服务节点，
-     * 与 JDBC / Redis 一样先从服务拓扑排除；消息观测页和链路瀑布再单独展示。
+     * 与 JDBC / Redis 一样先从服务拓扑排除。Kafka Topic 另作消息节点，不走这里。
      * </p>
      *
      * @param s Span
@@ -2259,10 +2268,10 @@ public class TraceSpanPersistenceService {
     }
 
     /**
-     * 是否为消息中间件类 Span（当前仅 Rabbit）。
+     * 是否为 Rabbit Span（消息页仍只汇总 Rabbit）。
      *
      * @param s Span
-     * @return true 表示消息生产 / 消费
+     * @return true 表示 Rabbit 生产 / 消费
      */
     static boolean isMessagingComponent(TraceSpan s) {
         return s != null && isMessagingComponentName(s.getComponent());
@@ -2270,10 +2279,36 @@ public class TraceSpanPersistenceService {
 
     /**
      * @param component 组件名
-     * @return true 表示 Rabbit 等消息组件
+     * @return true 表示 Rabbit
      */
     static boolean isMessagingComponentName(String component) {
         return component != null && "RABBITMQ".equalsIgnoreCase(component.trim());
+    }
+
+    /**
+     * @param component 组件名
+     * @return true 表示 Kafka
+     */
+    static boolean isKafkaComponentName(String component) {
+        return component != null && "KAFKA".equalsIgnoreCase(component.trim());
+    }
+
+    /**
+     * 热点依赖与变更归因不统计库、缓存、Rabbit 目的地和 Kafka Topic。
+     *
+     * @param component 组件名
+     * @return true 表示排除
+     */
+    static boolean isHotEdgeExcludedComponent(String component) {
+        return isTopologyExcludedComponent(component) || isKafkaComponentName(component);
+    }
+
+    /**
+     * @param s Span
+     * @return 该 Span 的远端是否不计入热点依赖
+     */
+    static boolean isHotEdgeExcludedRemote(TraceSpan s) {
+        return s != null && isHotEdgeExcludedComponent(s.getComponent());
     }
 
     private static boolean isJdbcSlow(TraceSpan s) {
