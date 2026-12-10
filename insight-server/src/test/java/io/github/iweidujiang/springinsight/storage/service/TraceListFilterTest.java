@@ -308,6 +308,7 @@ class TraceListFilterTest {
                 .orElseThrow();
         assertEquals(2, ((Number) publishRow.get("callCount")).intValue());
         assertEquals(1, ((Number) publishRow.get("slowCount")).intValue());
+        assertEquals("rabbitmq", publishRow.get("system"));
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> recent = (List<Map<String, Object>>) all.get("recent");
@@ -323,6 +324,70 @@ class TraceListFilterTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> fk = (Map<String, Object>) filtered.get("kpis");
         assertEquals(1, ((Number) fk.get("spanCount")).intValue());
+    }
+
+    @Test
+    void messagingSummary_keepsKafkaTopicsApartFromRabbit() {
+        long now = System.currentTimeMillis();
+        TraceSpan rabbit = span("sca-order", "t-rabbit", "RABBIT PRODUCE orders", true, now - 1_000, 20);
+        rabbit.setComponent("RABBITMQ");
+        rabbit.setRemoteService("orders");
+        rabbit.setTags(Map.of(
+                "messaging.operation", "publish",
+                "messaging.destination", "orders"));
+
+        TraceSpan kafkaPublish = span("sca-order", "t-kafka", "KAFKA PRODUCE orders", true, now - 800, 30);
+        kafkaPublish.setComponent("KAFKA");
+        kafkaPublish.setRemoteService("orders");
+        kafkaPublish.setTags(Map.of(
+                "messaging.operation", "publish",
+                "messaging.destination", "orders",
+                "messaging.kafka.slow", "true"));
+
+        TraceSpan kafkaConsume = span("sca-user", "t-kafka-c", "KAFKA CONSUME orders", false, now - 600, 15);
+        kafkaConsume.setComponent("KAFKA");
+        kafkaConsume.setRemoteService("orders");
+        kafkaConsume.setTags(Map.of(
+                "messaging.operation", "process",
+                "messaging.destination", "orders"));
+
+        TraceSpanPersistenceService persistence = persistence(rabbit, kafkaPublish, kafkaConsume);
+        Map<String, Object> all = persistence.getMessagingSummary(24, null, 10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(3, ((Number) kpis.get("spanCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("errorCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("slowCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byDestination = (List<Map<String, Object>>) all.get("byDestination");
+        Map<String, Object> rabbitDest = byDestination.stream()
+                .filter(r -> "rabbitmq".equals(r.get("system")) && "orders".equals(r.get("destination")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(1, ((Number) rabbitDest.get("callCount")).intValue());
+        Map<String, Object> kafkaDest = byDestination.stream()
+                .filter(r -> "kafka".equals(r.get("system")) && "orders".equals(r.get("destination")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(2, ((Number) kafkaDest.get("callCount")).intValue());
+        assertEquals(1, ((Number) kafkaDest.get("errorCount")).intValue());
+        assertEquals(1, ((Number) kafkaDest.get("slowCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byOperation = (List<Map<String, Object>>) all.get("byOperation");
+        assertEquals(1, byOperation.stream()
+                .filter(r -> "kafka".equals(r.get("system")) && "publish".equals(r.get("operation")))
+                .map(r -> ((Number) r.get("callCount")).intValue())
+                .findFirst()
+                .orElseThrow()
+                .intValue());
+        assertEquals(1, byOperation.stream()
+                .filter(r -> "rabbitmq".equals(r.get("system")) && "publish".equals(r.get("operation")))
+                .map(r -> ((Number) r.get("callCount")).intValue())
+                .findFirst()
+                .orElseThrow()
+                .intValue());
     }
 
     @Test

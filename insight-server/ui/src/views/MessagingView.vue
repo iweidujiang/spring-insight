@@ -16,7 +16,7 @@
 
     <p class="si-msg-hint">
       <el-icon class="me-1"><InfoFilled /></el-icon>
-      仅统计 <code>component=RABBITMQ</code> · {{ formatWindowLabel(observationWindow) }}
+      分别统计 Rabbit 与 Kafka · {{ formatWindowLabel(observationWindow) }}
       <template v-if="selectedService"> · 服务 {{ selectedService }}</template>
     </p>
 
@@ -67,7 +67,8 @@
           可改选实际发消息或收消息的服务，或选「全部服务」。
         </p>
         <p v-else class="si-msg-empty__hint">
-          请确认业务已启用 <code>rabbit-tracing-enabled</code> 并上报到 insight-server。生产与消费在本页和链路瀑布里查看，不进服务拓扑。
+          请在业务侧打开 <code>rabbit-tracing-enabled</code> 或 <code>kafka-tracing-enabled</code>。
+          Rabbit 的交换机和队列在本页查看；Kafka 的 Topic 也会出现在服务拓扑里。
         </p>
         <el-button
           v-if="selectedService"
@@ -83,15 +84,43 @@
 
       <template v-else>
         <SiSection
-          title="按目的地"
+          v-if="showRabbitSection"
+          title="Rabbit"
           icon="Monitor"
-          :count="displayedDestinations.length"
-          label="按交换机 / 队列聚合"
+          :count="rabbitDestinations.length"
+          label="按交换机 / 队列"
         >
+          <p v-if="rabbitDestinations.length === 0" class="si-msg-empty__hint">
+            还没有 Rabbit 消息。请打开 <code>rabbit-tracing-enabled</code>。
+          </p>
           <SiDataTable
-            :rows="displayedDestinations"
-            :columns="destinationColumns"
-            row-key="destination"
+            v-else
+            :rows="rabbitDestinations"
+            :columns="rabbitDestinationColumns"
+            :row-key="destinationKey"
+            :row-class="destinationRowClass"
+          >
+            <template #cell-destination="{ row }">
+              {{ maskDestination(row.destination) || '—' }}
+            </template>
+          </SiDataTable>
+        </SiSection>
+
+        <SiSection
+          v-if="showKafkaSection"
+          title="Kafka"
+          icon="Monitor"
+          :count="kafkaDestinations.length"
+          label="按 Topic"
+        >
+          <p v-if="kafkaDestinations.length === 0" class="si-msg-empty__hint">
+            还没有 Kafka Topic。请打开 <code>kafka-tracing-enabled</code>。
+          </p>
+          <SiDataTable
+            v-else
+            :rows="kafkaDestinations"
+            :columns="kafkaDestinationColumns"
+            :row-key="destinationKey"
             :row-class="destinationRowClass"
           >
             <template #cell-destination="{ row }">
@@ -104,7 +133,7 @@
           title="按操作"
           icon="Collection"
           :count="displayedOperations.length"
-          label="按 publish / process 聚合"
+          label="Rabbit 与 Kafka 分开汇总"
         >
           <p class="si-msg-op-hint">按发布 / 消费汇总次数与耗时；点击行或「样例链路」打开 Trace。</p>
           <ul v-if="operationBars.length" class="si-msg-op-bars" aria-label="操作次数分布">
@@ -125,6 +154,7 @@
             @row-click="onOperationClick"
           >
             <template #cell-operation="{ row }">
+              <span class="si-msg-op-type">{{ systemLabel(row.system) }}</span>
               <span class="si-msg-op-type">{{ row.operation || '—' }}</span>
               <span v-if="row.sampleDestination" class="si-msg-op-sample-dest">{{ row.sampleDestination }}</span>
             </template>
@@ -156,6 +186,7 @@
               <SiStatusBadge v-if="row.slow" class="ms-1" tone="warn">慢</SiStatusBadge>
             </template>
             <template #cell-operation="{ row }">
+              <span class="si-msg-op-type">{{ systemLabel(row.system) }}</span>
               <span v-if="row.operation" class="si-msg-op-type">{{ row.operation }}</span>
               {{ row.destination || '—' }}
               <span v-if="row.routingKey" class="si-msg-routing">{{ row.routingKey }}</span>
@@ -244,6 +275,30 @@ const displayedOperations = computed(() => {
   return rows
 })
 
+const rabbitDestinations = computed(() =>
+  displayedDestinations.value.filter((row) => row.system !== 'kafka')
+)
+
+const kafkaDestinations = computed(() =>
+  displayedDestinations.value.filter((row) => row.system === 'kafka')
+)
+
+const showRabbitEmptyHint = computed(
+  () => !focusDestination.value && rabbitDestinations.value.length === 0 && kafkaDestinations.value.length > 0
+)
+
+const showKafkaEmptyHint = computed(
+  () => !focusDestination.value && kafkaDestinations.value.length === 0 && rabbitDestinations.value.length > 0
+)
+
+const showRabbitSection = computed(
+  () => rabbitDestinations.value.length > 0 || showRabbitEmptyHint.value
+)
+
+const showKafkaSection = computed(
+  () => kafkaDestinations.value.length > 0 || showKafkaEmptyHint.value
+)
+
 const displayedRecent = computed(() => {
   let rows = summary.value?.recent || []
   const dest = focusDestination.value
@@ -263,19 +318,13 @@ const operationBars = computed(() => {
   const top = rows.slice(0, 8)
   const max = Math.max(...top.map((r) => r.callCount), 1)
   return top.map((r) => ({
-    operation: r.operation || '(unknown)',
+    operation: `${systemLabel(r.system)} ${r.operation || '(unknown)'}`.trim(),
     callCount: r.callCount,
     pct: Math.max(4, Math.round((r.callCount / max) * 100))
   }))
 })
 
-const destinationColumns: SiColumn<DestinationRow>[] = [
-  {
-    key: 'destination',
-    label: '目的地（交换机 / 队列）',
-    truncate: true,
-    title: (row) => row.destination
-  },
+const destinationMetricColumns = <T extends DestinationRow>(): SiColumn<T>[] => [
   { key: 'callCount', label: '次数', numeric: true },
   {
     key: 'errorCount',
@@ -291,6 +340,26 @@ const destinationColumns: SiColumn<DestinationRow>[] = [
   },
   { key: 'avgMs', label: '平均', numeric: true, value: (row) => formatDuration(row.avgMs) },
   { key: 'maxMs', label: '最大', numeric: true, value: (row) => formatDuration(row.maxMs) }
+]
+
+const rabbitDestinationColumns: SiColumn<DestinationRow>[] = [
+  {
+    key: 'destination',
+    label: '交换机 / 队列',
+    truncate: true,
+    title: (row) => row.destination
+  },
+  ...destinationMetricColumns<DestinationRow>()
+]
+
+const kafkaDestinationColumns: SiColumn<DestinationRow>[] = [
+  {
+    key: 'destination',
+    label: 'Topic',
+    truncate: true,
+    title: (row) => row.destination
+  },
+  ...destinationMetricColumns<DestinationRow>()
 ]
 
 const operationColumns: SiColumn<OperationRow>[] = [
@@ -381,7 +450,11 @@ const clearServiceFilter = () => {
 
 const messagingFailed = (row: RecentRow) => row.success === false || row.statusCode === 'ERROR'
 
-const operationKey = (row: OperationRow) => row.operation || '(unknown)'
+const systemLabel = (system?: string) => (system === 'kafka' ? 'Kafka' : 'Rabbit')
+
+const destinationKey = (row: DestinationRow) => `${row.system}:${row.destination}`
+
+const operationKey = (row: OperationRow) => `${row.system}:${row.operation || '(unknown)'}`
 
 const recentKey = (row: RecentRow, index: number) => `${row.spanId || row.traceId}-${index}`
 

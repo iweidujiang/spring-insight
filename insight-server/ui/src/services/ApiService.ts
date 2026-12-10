@@ -846,6 +846,7 @@ export class ApiService {
       maxMs: number
     }
     byDestination: Array<{
+      system: string
       destination: string
       callCount: number
       errorCount: number
@@ -854,6 +855,7 @@ export class ApiService {
       maxMs: number
     }>
     byOperation: Array<{
+      system: string
       operation: string
       callCount: number
       errorCount: number
@@ -878,6 +880,7 @@ export class ApiService {
       errorCode: string
       success: boolean | null
       slow: boolean
+      system: string
       operation: string | null
       destination: string | null
       routingKey: string | null
@@ -890,7 +893,12 @@ export class ApiService {
     if (service && service.trim()) qs.set('service', service.trim())
     const raw = await request<any>(`/messaging/summary?${qs.toString()}`)
     const k = raw?.kpis ?? {}
+    const messagingSystemOf = (row: any) => {
+      const system = String(row?.system ?? '').trim().toLowerCase()
+      return system === 'kafka' ? 'kafka' : 'rabbitmq'
+    }
     const mapDestination = (row: any) => ({
+      system: messagingSystemOf(row),
       destination: String(row.destination ?? ''),
       callCount: Number(row.callCount ?? row.call_count ?? 0),
       errorCount: Number(row.errorCount ?? row.error_count ?? 0),
@@ -899,6 +907,7 @@ export class ApiService {
       maxMs: Number(row.maxMs ?? row.max_ms ?? 0)
     })
     const mapOperation = (row: any) => ({
+      system: messagingSystemOf(row),
       operation: String(row.operation ?? ''),
       callCount: Number(row.callCount ?? row.call_count ?? 0),
       errorCount: Number(row.errorCount ?? row.error_count ?? 0),
@@ -923,6 +932,7 @@ export class ApiService {
       errorCode: String(row.errorCode ?? row.error_code ?? ''),
       success: row.success == null ? null : Boolean(row.success),
       slow: Boolean(row.slow),
+      system: messagingSystemOf(row),
       operation: row.operation ?? null,
       destination: row.destination ?? null,
       routingKey: row.routingKey ?? row.routing_key ?? null

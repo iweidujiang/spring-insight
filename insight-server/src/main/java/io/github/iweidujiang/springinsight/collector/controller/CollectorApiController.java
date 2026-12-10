@@ -420,7 +420,7 @@ public class CollectorApiController {
      *
      * @param hours       时间窗小时
      * @param service     可选业务服务名
-     * @param recentLimit 最近 RABBITMQ Span 条数
+     * @param recentLimit 最近 Rabbit / Kafka Span 条数
      * @return summary JSON
      */
     @GetMapping("/messaging/summary")

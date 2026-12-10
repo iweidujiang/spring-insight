@@ -97,7 +97,7 @@ spring:
     # jdbc-slow-threshold-ms: 500
     # redis-tracing-enabled: true       # 慢命令 / 错误进「缓存」页
     # rabbit-tracing-enabled: true      # Rabbit 生产/消费 → 链路瀑布与「消息」页（不进服务拓扑）
-    # kafka-tracing-enabled: true       # Kafka 生产/消费 → 链路瀑布，Topic 在服务拓扑里显示为消息节点（默认关；不计入热点依赖）
+    # kafka-tracing-enabled: true       # Kafka 生产/消费 →「消息」页按 Topic 汇总，并在服务拓扑里显示为消息节点（默认关；不计入热点依赖）
     # scheduled-tracing-enabled: true   # @Scheduled → 链路列表可搜 SCHEDULED 类名.方法名（默认关；失败总会上报，成功可按 scheduled-slow-threshold-ms 过滤）
     # adaptive-sampling-enabled: true   # 每秒新链路过多时少报成功；错误仍优先。默认关，目标默认 50 条/秒
     # HTTP 追踪默认开。OkHttp 或 JDK HttpClient 交给 Spring 容器时，出站调用会出现在链路里
@@ -139,7 +139,7 @@ Spring Boot **2.7.x** 请使用 Boot2 坐标（`spring-insight-agent-starter-boo
 | 仪表盘 | KPI、时段摘要、健康 / 慢服务、库与缓存卡片、最近请求；无数据时有接入引导 |
 | 服务拓扑 | 依赖关系与健康分着色；可选环形 / 力导向 / 层次布局，可按调用量过滤弱边；库、缓存和 Rabbit 目的地不进拓扑，Kafka Topic 以消息节点显示 |
 | 链路追踪 | 列表筛选、瀑布图（关键路径、SQL 预览、异常高亮）；可复制含筛选的分享链接；可对比两条 Trace、下载脱敏排障包 |
-| 数据库 / 缓存 / 消息 | JDBC / Redis / Rabbit 追踪（默认关）；SQL 指纹与缓存按命令汇总；侧栏「消息」看发布/消费；均可与链路互相跳转 |
+| 数据库 / 缓存 / 消息 | JDBC / Redis / Rabbit / Kafka 追踪（默认关）；SQL 指纹与缓存按命令汇总；侧栏「消息」分开看 Rabbit 目的地和 Kafka Topic；均可与链路互相跳转 |
 | 错误与告警 | 错误分析；告警历史；钉钉 / 飞书 / 企微 / 邮件 / Webhook，消息可带深链回控制台 |
 | 服务与 JVM | 服务列表 / 详情；在线 / 沉默（可合并心跳）；关于页可见推荐 Agent 版本；可选 JVM 运行时曲线 |
 | 体验 | 统一时间窗（近 N 小时或自定义起止）；亮 / 暗 / 跟随系统主题 |

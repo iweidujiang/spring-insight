@@ -844,7 +844,7 @@ public class TraceSpanPersistenceService {
     }
 
     /**
-     * 消息追踪汇总（消息页）：KPI、按目的地、按操作、最近 RABBITMQ Span。
+     * 消息追踪汇总（消息页）：KPI、按目的地、按操作、最近 Rabbit 与 Kafka Span。
      *
      * @param lastHours   时间窗小时；{@code <=0} 不限
      * @param serviceName 可选业务服务名
@@ -879,7 +879,8 @@ public class TraceSpanPersistenceService {
         List<TraceSpan> messagingSpans = new ArrayList<>();
 
         for (TraceSpan s : heavySnapshot()) {
-            if (s == null || !isMessagingComponent(s)) {
+            String system = messagingSystem(s);
+            if (system.isEmpty()) {
                 continue;
             }
             if (!w.contains(n(s.getStartTime()))) {
@@ -903,7 +904,8 @@ public class TraceSpanPersistenceService {
                 slowCount++;
             }
             String destination = resolveMessagingDestination(s);
-            long[] a = byDestAgg.computeIfAbsent(destination, x -> new long[]{0L, 0L, 0L, 0L});
+            String destKey = system + "\0" + destination;
+            long[] a = byDestAgg.computeIfAbsent(destKey, x -> new long[]{0L, 0L, 0L, 0L});
             a[0]++;
             if (err) {
                 a[1]++;
@@ -912,18 +914,19 @@ public class TraceSpanPersistenceService {
                 a[2]++;
             }
             a[3] += dur;
-            byDestMax.merge(destination, dur, Math::max);
+            byDestMax.merge(destKey, dur, Math::max);
 
             String operation = resolveMessagingOperation(s);
-            opDurations.computeIfAbsent(operation, x -> new ArrayList<>()).add(dur);
-            long[] ces = opErrSlow.computeIfAbsent(operation, x -> new long[]{0L, 0L});
+            String opKey = system + "\0" + operation;
+            opDurations.computeIfAbsent(opKey, x -> new ArrayList<>()).add(dur);
+            long[] ces = opErrSlow.computeIfAbsent(opKey, x -> new long[]{0L, 0L});
             if (err) {
                 ces[0]++;
             }
             if (slow) {
                 ces[1]++;
             }
-            opSample.putIfAbsent(operation, s);
+            opSample.putIfAbsent(opKey, s);
 
             messagingSpans.add(s);
         }
@@ -954,8 +957,10 @@ public class TraceSpanPersistenceService {
             if (cnt <= 0) {
                 continue;
             }
+            String[] destParts = splitMessagingKey(e.getKey());
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("destination", e.getKey());
+            row.put("system", destParts[0]);
+            row.put("destination", destParts[1]);
             row.put("callCount", cnt);
             row.put("errorCount", e.getValue()[1]);
             row.put("slowCount", e.getValue()[2]);
@@ -969,7 +974,8 @@ public class TraceSpanPersistenceService {
 
         List<Map<String, Object>> byOperation = new ArrayList<>();
         for (Map.Entry<String, List<Long>> e : opDurations.entrySet()) {
-            String operation = e.getKey();
+            String[] opParts = splitMessagingKey(e.getKey());
+            String operation = opParts[1];
             List<Long> durs = e.getValue();
             if (durs == null || durs.isEmpty()) {
                 continue;
@@ -980,9 +986,10 @@ public class TraceSpanPersistenceService {
             for (Long d : sorted) {
                 sum += d;
             }
-            long[] ces = opErrSlow.getOrDefault(operation, new long[]{0L, 0L});
-            TraceSpan sample = opSample.get(operation);
+            long[] ces = opErrSlow.getOrDefault(e.getKey(), new long[]{0L, 0L});
+            TraceSpan sample = opSample.get(e.getKey());
             Map<String, Object> row = new LinkedHashMap<>();
+            row.put("system", opParts[0]);
             row.put("operation", operation);
             row.put("callCount", (long) sorted.size());
             row.put("errorCount", ces[0]);
@@ -1023,6 +1030,7 @@ public class TraceSpanPersistenceService {
             row.put("errorCode", s.getErrorCode());
             row.put("success", s.getSuccess());
             row.put("slow", isMessagingSlow(s));
+            row.put("system", messagingSystem(s));
             row.put("operation", resolveMessagingOperation(s));
             row.put("destination", resolveMessagingDestination(s));
             row.put("routingKey", tagValue(s, "messaging.rabbitmq.routing_key"));
@@ -2320,7 +2328,41 @@ public class TraceSpanPersistenceService {
     }
 
     private static boolean isMessagingSlow(TraceSpan s) {
-        return "true".equalsIgnoreCase(tagValue(s, "messaging.rabbitmq.slow"));
+        return "true".equalsIgnoreCase(tagValue(s, "messaging.rabbitmq.slow"))
+                || "true".equalsIgnoreCase(tagValue(s, "messaging.kafka.slow"));
+    }
+
+    /**
+     * 消息页上的来源：{@code rabbitmq} 或 {@code kafka}。其它组件返回空串。
+     *
+     * @param s Span
+     * @return 来源；不是消息 Span 时为空串
+     */
+    static String messagingSystem(TraceSpan s) {
+        if (s == null) {
+            return "";
+        }
+        if (isKafkaComponentName(s.getComponent())) {
+            return "kafka";
+        }
+        if (isMessagingComponentName(s.getComponent())) {
+            return "rabbitmq";
+        }
+        return "";
+    }
+
+    /**
+     * 拆开「来源 + 目的地/操作」聚合键。
+     *
+     * @param key {@code system\0name}
+     * @return 长度为 2 的数组；没有分隔符时来源为空
+     */
+    private static String[] splitMessagingKey(String key) {
+        int sep = key == null ? -1 : key.indexOf('\0');
+        if (sep < 0) {
+            return new String[]{"", key == null ? "" : key};
+        }
+        return new String[]{key.substring(0, sep), key.substring(sep + 1)};
     }
 
     /**
@@ -2337,10 +2379,10 @@ public class TraceSpanPersistenceService {
         String op = s != null ? s.getOperationName() : null;
         if (op != null && !op.isBlank()) {
             String upper = op.trim().toUpperCase(Locale.ROOT);
-            if (upper.startsWith("RABBIT PRODUCE")) {
+            if (upper.startsWith("RABBIT PRODUCE") || upper.startsWith("KAFKA PRODUCE")) {
                 return "publish";
             }
-            if (upper.startsWith("RABBIT CONSUME")) {
+            if (upper.startsWith("RABBIT CONSUME") || upper.startsWith("KAFKA CONSUME")) {
                 return "process";
             }
         }
