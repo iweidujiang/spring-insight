@@ -379,6 +379,14 @@ public class TraceSpanPersistenceService {
     }
 
     /**
+     * @return 各服务出现过的环境名；没有环境名的 Span 不计入
+     */
+    public Map<String, List<String>> environmentsByService() {
+        Map<String, List<String>> raw = spanStore.environmentsByService();
+        return raw == null ? Map.of() : raw;
+    }
+
+    /**
      * 各服务最近一次 Span 开始时间（全库，不受查询时间窗限制）。
      * <p>超过快照预算时返回空 Map（存活降级为未知，避免全量扫描）。</p>
      *

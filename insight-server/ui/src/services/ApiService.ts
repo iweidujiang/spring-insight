@@ -205,6 +205,7 @@ function normalizeLatencyRow(raw: any) {
     maxMs: Number(raw.max_ms ?? raw.maxMs ?? 0),
     anomaly: Boolean(raw.anomaly),
     anomalyDetail: raw.anomalyDetail ?? null,
+    env: String(raw.env ?? '').trim(),
     ...normalizePresenceFields(raw)
   }
 }
@@ -259,6 +260,7 @@ export class ApiService {
       lastActivityAt: string | null
       quietMinutes: number | null
       staleThresholdMinutes: number
+      env: string
     }>
   > {
     try {
@@ -268,6 +270,7 @@ export class ApiService {
           const fields = normalizePresenceFields(raw)
           return {
             serviceName: String(raw?.service_name ?? raw?.serviceName ?? '').trim(),
+            env: String(raw?.env ?? '').trim(),
             ...fields
           }
         })

@@ -4,6 +4,7 @@ import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import org.springframework.lang.Nullable;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Span 存储 SPI：写入与原始读取；聚合查询由 {@code TraceSpanPersistenceService} 基于 snapshot 完成。
@@ -129,6 +130,13 @@ public interface SpanStore {
      * @return 环境名列表
      */
     List<String> listEnvironments();
+
+    /**
+     * 各服务出现过的环境名（去重、排序）。没有环境名的 Span 不计入。
+     *
+     * @return 服务名 → 环境名
+     */
+    Map<String, List<String>> environmentsByService();
 
     /**
      * 按 Trace 聚合后分页。排序取值 {@code time_desc}、{@code time_asc}、{@code duration_desc}、{@code duration_asc}。

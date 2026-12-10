@@ -115,6 +115,11 @@ public class FileSpanStore implements SpanStore {
     }
 
     @Override
+    public java.util.Map<String, java.util.List<String>> environmentsByService() {
+        return memory.environmentsByService();
+    }
+
+    @Override
     public List<TraceSummary> listTraces(long sinceEpoch, String service, String status, String query,
                                           long minDurationMs, String pathPrefix, int offset, int limit,
                                           String sort, String env) {

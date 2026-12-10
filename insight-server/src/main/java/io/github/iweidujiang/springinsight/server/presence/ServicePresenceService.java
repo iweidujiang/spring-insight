@@ -12,6 +12,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * 按最近活动时间判定服务 Online / Stale。
@@ -98,10 +99,11 @@ public class ServicePresenceService {
         names.addAll(heartbeats.keySet());
         List<String> sorted = new ArrayList<>(names);
         sorted.sort(String::compareTo);
+        Map<String, List<String>> spanEnvs = spanEnvironments();
         List<Map<String, Object>> out = new ArrayList<>(sorted.size());
         for (String name : sorted) {
             Long merged = mergeActivity(spanActivity.get(name), heartbeats.get(name));
-            out.add(toRow(name, merged, now));
+            out.add(toRow(name, merged, now, spanEnvs));
         }
         return out;
     }
@@ -115,13 +117,14 @@ public class ServicePresenceService {
     public Map<String, Object> presenceFor(String serviceName) {
         long now = System.currentTimeMillis();
         String svc = serviceName == null ? "" : serviceName.trim();
+        Map<String, List<String>> spanEnvs = spanEnvironments();
         if (svc.isEmpty()) {
-            return toRow("", null, now);
+            return toRow("", null, now, spanEnvs);
         }
         Long span = persistenceService.getLastActivityEpochMsByService().get(svc);
         var hbOpt = heartbeatStore.getLastHeartbeatEpochMs(svc);
         Long hb = hbOpt.isPresent() ? hbOpt.getAsLong() : null;
-        return toRow(svc, mergeActivity(span, hb), now);
+        return toRow(svc, mergeActivity(span, hb), now, spanEnvs);
     }
 
     /**
@@ -137,6 +140,7 @@ public class ServicePresenceService {
         long now = System.currentTimeMillis();
         Map<String, Long> spanActivity = persistenceService.getLastActivityEpochMsByService();
         Map<String, Long> heartbeats = heartbeatStore.snapshot();
+        Map<String, List<String>> spanEnvs = spanEnvironments();
         for (Map<String, Object> row : rows) {
             if (row == null) {
                 continue;
@@ -144,7 +148,7 @@ public class ServicePresenceService {
             Object rawName = row.containsKey("service_name") ? row.get("service_name") : row.get("serviceName");
             String name = rawName == null ? "" : String.valueOf(rawName).trim();
             Long merged = mergeActivity(spanActivity.get(name), heartbeats.get(name));
-            Map<String, Object> presence = toRow(name, merged, now);
+            Map<String, Object> presence = toRow(name, merged, now, spanEnvs);
             row.putAll(presence);
             // 保留原 service_name，避免被空 name 覆盖
             if (!name.isEmpty() && !row.containsKey("service_name")) {
@@ -160,9 +164,13 @@ public class ServicePresenceService {
      * @param serviceName         服务名
      * @param lastActivityEpochMs 最近活动（已合并 Span / 心跳）
      * @param nowEpochMs          当前时刻
+     * @param spanEnvs            各服务在链路上出现过的环境名；可空
      * @return 字段 Map
      */
-    Map<String, Object> toRow(String serviceName, Long lastActivityEpochMs, long nowEpochMs) {
+    Map<String, Object> toRow(String serviceName,
+                              Long lastActivityEpochMs,
+                              long nowEpochMs,
+                              Map<String, List<String>> spanEnvs) {
         String presence = classify(lastActivityEpochMs, nowEpochMs);
         int threshold = properties.normalizedStaleThresholdMinutes();
         Map<String, Object> row = new LinkedHashMap<>();
@@ -170,6 +178,7 @@ public class ServicePresenceService {
             row.put("service_name", serviceName);
         }
         row.put("presence", presence);
+        row.put("env", envLabel(serviceName, spanEnvs));
         row.put("stale_threshold_minutes", threshold);
         if (lastActivityEpochMs != null && lastActivityEpochMs > 0L) {
             row.put("last_activity_epoch_ms", lastActivityEpochMs);
@@ -184,5 +193,42 @@ public class ServicePresenceService {
             row.put("quiet_minutes", null);
         }
         return row;
+    }
+
+    /**
+     * 链路上的环境名。查询失败或尚未实现时当空，避免服务列表整页失败。
+     */
+    private Map<String, List<String>> spanEnvironments() {
+        try {
+            Map<String, List<String>> raw = persistenceService.environmentsByService();
+            return raw == null ? Map.of() : raw;
+        } catch (RuntimeException ex) {
+            return Map.of();
+        }
+    }
+
+    /**
+     * 心跳环境与链路上出现过的环境取并集，按字典序用顿号连接。都没有则空串。
+     */
+    private String envLabel(String serviceName, Map<String, List<String>> spanEnvs) {
+        Set<String> names = new TreeSet<>();
+        String heartbeatEnv = heartbeatStore.envOf(serviceName);
+        if (!heartbeatEnv.isEmpty()) {
+            names.add(heartbeatEnv);
+        }
+        if (serviceName != null && spanEnvs != null) {
+            List<String> fromSpans = spanEnvs.get(serviceName);
+            if (fromSpans != null) {
+                for (String env : fromSpans) {
+                    if (env != null && !env.isBlank()) {
+                        names.add(env.trim());
+                    }
+                }
+            }
+        }
+        if (names.isEmpty()) {
+            return "";
+        }
+        return String.join("、", names);
     }
 }

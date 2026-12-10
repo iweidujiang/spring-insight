@@ -12,9 +12,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -136,6 +139,28 @@ public class InMemorySpanStore implements SpanStore {
     public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs, String env) {
         synchronized (lock) {
             return DependencyEdgeCalculator.errorSpans(spansInEnv(env), fromInclusiveMs, toExclusiveMs);
+        }
+    }
+
+    @Override
+    public Map<String, List<String>> environmentsByService() {
+        synchronized (lock) {
+            Map<String, Set<String>> acc = new LinkedHashMap<>();
+            for (TraceSpan span : spans) {
+                if (span == null || span.getServiceName() == null || span.getServiceName().isBlank()) {
+                    continue;
+                }
+                String env = SpanEnv.of(span);
+                if (env.isEmpty()) {
+                    continue;
+                }
+                acc.computeIfAbsent(span.getServiceName().trim(), key -> new TreeSet<>()).add(env);
+            }
+            Map<String, List<String>> out = new LinkedHashMap<>();
+            for (Map.Entry<String, Set<String>> entry : acc.entrySet()) {
+                out.put(entry.getKey(), List.copyOf(entry.getValue()));
+            }
+            return out;
         }
     }
 

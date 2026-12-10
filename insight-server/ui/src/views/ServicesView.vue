@@ -91,6 +91,7 @@ type ServiceRow = {
   presence: string
   quietMinutes: number | null
   staleThresholdMinutes: number
+  env: string
 }
 
 const route = useRoute()
@@ -109,6 +110,13 @@ const columns: SiColumn<ServiceRow>[] = [
     cellClass: 'si-services__col-name',
     value: (row) => row.serviceName,
     title: (row) => row.serviceName
+  },
+  {
+    key: 'env',
+    label: '环境',
+    cellClass: 'si-services__col-env',
+    value: (row) => row.env || '—',
+    title: (row) => row.env || '未上报环境'
   },
   {
     key: 'presence',
@@ -170,7 +178,8 @@ const goAboutSetup = () => {
 const emptyPresence = {
   presence: 'unknown',
   quietMinutes: null as number | null,
-  staleThresholdMinutes: 5
+  staleThresholdMinutes: 5,
+  env: ''
 }
 
 const load = async () => {
@@ -188,7 +197,8 @@ const load = async () => {
         {
           presence: row.presence,
           quietMinutes: row.quietMinutes,
-          staleThresholdMinutes: row.staleThresholdMinutes
+          staleThresholdMinutes: row.staleThresholdMinutes,
+          env: String(row.env || '').trim()
         }
       ])
     )
@@ -198,7 +208,8 @@ const load = async () => {
         const presence = presenceByName.get(serviceName) || {
           presence: row.presence || 'unknown',
           quietMinutes: row.quietMinutes ?? null,
-          staleThresholdMinutes: Number(row.staleThresholdMinutes || 5)
+          staleThresholdMinutes: Number(row.staleThresholdMinutes || 5),
+          env: ''
         }
         return {
           serviceName,
@@ -207,7 +218,8 @@ const load = async () => {
           errorRate: Number(row.errorRate || 0),
           avgMs: Number(row.avgMs || 0),
           p95Ms: Number(row.p95Ms || 0),
-          ...presence
+          ...presence,
+          env: String(row.env || presence.env || '').trim()
         }
       })
       .filter((row) => row.serviceName)
@@ -230,7 +242,8 @@ const load = async () => {
           p95Ms: 0,
           presence: row.presence,
           quietMinutes: row.quietMinutes,
-          staleThresholdMinutes: row.staleThresholdMinutes
+          staleThresholdMinutes: row.staleThresholdMinutes,
+          env: String(row.env || '').trim()
         }))
     } else {
       const names = await ApiService.getServiceNames(env)
@@ -287,6 +300,11 @@ onMounted(() => {
   margin: 0 0 0.35rem;
   font-size: 0.92rem;
   color: var(--si-ink);
+}
+
+.si-services__col-env {
+  width: 8rem;
+  white-space: nowrap;
 }
 
 .si-services__col-presence {

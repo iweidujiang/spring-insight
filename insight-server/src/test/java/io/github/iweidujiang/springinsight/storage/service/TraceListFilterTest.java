@@ -542,6 +542,7 @@ class TraceListFilterTest {
 
         TraceSpanPersistenceService persistence = persistence(dev, prod, bare);
         assertEquals(List.of("dev", "prod"), persistence.listEnvironments());
+        assertEquals(List.of("dev", "prod"), persistence.environmentsByService().get("order"));
 
         List<Map<String, Object>> edges = persistence.getServiceDependencies(QueryWindow.ofHours(24), "dev");
         assertEquals(1, edges.size());

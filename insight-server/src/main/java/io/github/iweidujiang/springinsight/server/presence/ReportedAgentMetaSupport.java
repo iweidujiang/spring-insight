@@ -34,6 +34,7 @@ public final class ReportedAgentMetaSupport {
                 request.getProtocol(),
                 request.getMetadata() != null ? request.getMetadata().getProtocolVersion() : null);
         store.record(request.getServiceName(), request.getServiceInstance(), version, protocol);
+        store.rememberEnv(request.getServiceName(), request.getEnv());
     }
 
     /**
@@ -48,6 +49,7 @@ public final class ReportedAgentMetaSupport {
         }
         store.record(request.getServiceName(), request.getServiceInstance(),
                 request.getAgentVersion(), request.getProtocol());
+        store.rememberEnv(request.getServiceName(), request.getEnv());
     }
 
     /**
@@ -62,6 +64,7 @@ public final class ReportedAgentMetaSupport {
         }
         store.record(request.getServiceName(), request.getServiceInstance(),
                 request.getAgentVersion(), request.getProtocol());
+        store.rememberEnv(request.getServiceName(), request.getEnv());
     }
 
     private static String firstNonBlank(String... values) {

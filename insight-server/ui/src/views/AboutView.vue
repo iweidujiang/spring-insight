@@ -102,6 +102,7 @@
           <thead>
             <tr>
               <th>服务</th>
+              <th>环境</th>
               <th>上报 Agent</th>
               <th>协议</th>
               <th>状态</th>
@@ -110,6 +111,7 @@
           <tbody>
             <tr v-for="row in reportedAgents" :key="String(row.service_name)">
               <td>{{ row.service_name }}</td>
+              <td>{{ row.env || '—' }}</td>
               <td class="si-about__num">{{ row.agent_version || '—' }}</td>
               <td>{{ row.protocol || '—' }}</td>
               <td>
@@ -186,6 +188,7 @@ import SiAlert from '../components/SiAlert.vue'
 
 type ReportedAgentRow = {
   service_name?: string
+  env?: string | null
   agent_version?: string | null
   protocol?: string | null
   compat?: string | null

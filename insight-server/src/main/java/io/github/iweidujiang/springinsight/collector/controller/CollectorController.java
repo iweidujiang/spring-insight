@@ -152,7 +152,7 @@ public class CollectorController {
         log.debug("[Collector控制器] 收到 Agent 心跳: {}", request.getSummary());
         try {
             Instant at = request.getTimestamp() != null ? request.getTimestamp() : Instant.now();
-            agentHeartbeatStore.record(request.getServiceName(), at.toEpochMilli());
+            agentHeartbeatStore.record(request.getServiceName(), at.toEpochMilli(), request.getEnv());
             ReportedAgentMetaSupport.record(reportedAgentMetaStore, request);
             agentDropStatsStore.record(
                     request.getServiceName(),

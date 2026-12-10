@@ -125,6 +125,7 @@ class SqliteSpanStoreTest {
         store.saveAll(List.of(dev, prod));
 
         assertEquals(List.of("dev", "prod"), store.listEnvironments());
+        assertEquals(List.of("dev", "prod"), store.environmentsByService().get("order"));
         assertEquals(1, store.aggregateDependencies(now - 60_000, now + 1_000, "dev").size());
         assertEquals("user", store.aggregateDependencies(now - 60_000, now + 1_000, "dev").get(0).targetService());
         assertEquals(1, store.listTraces(now - 60_000, null, "all", null, 0, null, 0, 20, "time_desc", "dev").size());

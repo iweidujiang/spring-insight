@@ -55,6 +55,31 @@ class ReportedAgentMetaStoreTest {
     }
 
     @Test
+    void missingEnvDoesNotThrowAndBlankStaysBlank() {
+        ReportedAgentMetaStore store = new ReportedAgentMetaStore();
+        AgentHeartbeatRequest req = new AgentHeartbeatRequest();
+        req.setServiceName("sca-order");
+        req.setAgentVersion("0.9.0");
+        req.setProtocol("1");
+        ReportedAgentMetaSupport.record(store, req);
+        assertEquals("", store.listRows().get(0).get("env"));
+
+        store.rememberEnv(null, "dev");
+        store.rememberEnv("nobody", null);
+        store.rememberEnv("nobody", "  ");
+        assertNull(store.get("nobody"));
+
+        req.setEnv(" prod ");
+        ReportedAgentMetaSupport.record(store, req);
+        assertEquals("prod", store.get("sca-order").env());
+        assertEquals("prod", store.listRows().get(0).get("env"));
+
+        req.setEnv(null);
+        ReportedAgentMetaSupport.record(store, req);
+        assertEquals("", store.get("sca-order").env());
+    }
+
+    @Test
     void ignoreWhenNoVersionFields() {
         ReportedAgentMetaStore store = new ReportedAgentMetaStore();
         store.record("x", "i", null, null);

@@ -1,5 +1,6 @@
 package io.github.iweidujiang.springinsight.server.presence;
 
+import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -41,13 +42,44 @@ public class ReportedAgentMetaStore {
             return;
         }
         long now = System.currentTimeMillis();
-        byService.merge(name, new Entry(name, trimToEmpty(serviceInstance), version, proto, now),
+        byService.merge(name, new Entry(name, trimToEmpty(serviceInstance), version, proto, "", now),
                 (old, neu) -> new Entry(
                         name,
                         StringUtils.hasText(neu.serviceInstance) ? neu.serviceInstance : old.serviceInstance,
                         neu.agentVersion != null ? neu.agentVersion : old.agentVersion,
                         neu.protocol != null ? neu.protocol : old.protocol,
+                        old.env,
                         now));
+    }
+
+    /**
+     * 记下这次上报的环境名。空值会清掉已记住的环境，但不删除版本行。
+     * 服务还不存在且环境也为空时，不新建行，也不抛异常。
+     *
+     * @param serviceName 服务名；空则忽略
+     * @param env         环境名；可空
+     */
+    public void rememberEnv(String serviceName, String env) {
+        String name = serviceName == null ? "" : serviceName.trim();
+        if (name.isEmpty()) {
+            return;
+        }
+        String normalized = SpanEnv.normalize(env);
+        Entry old = byService.get(name);
+        if (old == null) {
+            if (normalized.isEmpty()) {
+                return;
+            }
+            byService.put(name, new Entry(name, "", null, null, normalized, System.currentTimeMillis()));
+            return;
+        }
+        byService.put(name, new Entry(
+                name,
+                old.serviceInstance,
+                old.agentVersion,
+                old.protocol,
+                normalized,
+                old.lastSeenEpochMs));
     }
 
     /**
@@ -97,12 +129,14 @@ public class ReportedAgentMetaStore {
      * @param serviceInstance 实例
      * @param agentVersion    Agent 版本
      * @param protocol        协议号
+     * @param env             环境名；没有则为空串
      * @param lastSeenEpochMs 最近见到时刻
      */
     public record Entry(String serviceName,
                         String serviceInstance,
                         String agentVersion,
                         String protocol,
+                        String env,
                         long lastSeenEpochMs) {
 
         /**
@@ -114,6 +148,7 @@ public class ReportedAgentMetaStore {
             row.put("service_instance", serviceInstance);
             row.put("agent_version", agentVersion);
             row.put("protocol", protocol);
+            row.put("env", env == null ? "" : env);
             row.put("last_seen_epoch_ms", lastSeenEpochMs);
             row.put("last_seen_at", Instant.ofEpochMilli(lastSeenEpochMs)
                     .truncatedTo(ChronoUnit.SECONDS)

@@ -498,6 +498,35 @@ public class SqliteSpanStore implements SpanStore {
     }
 
     @Override
+    public Map<String, List<String>> environmentsByService() {
+        synchronized (lock) {
+            Map<String, List<String>> out = new LinkedHashMap<>();
+            String sql = """
+                    SELECT COALESCE(service_name, ''), env
+                    FROM spans
+                    WHERE service_name IS NOT NULL AND service_name != ''
+                      AND env IS NOT NULL AND env != ''
+                    GROUP BY COALESCE(service_name, ''), env
+                    ORDER BY 1, 2
+                    """;
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery(sql)) {
+                while (rs.next()) {
+                    String service = rs.getString(1);
+                    String env = rs.getString(2);
+                    if (service == null || service.isBlank() || env == null || env.isBlank()) {
+                        continue;
+                    }
+                    out.computeIfAbsent(service, key -> new ArrayList<>()).add(env);
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 读取服务环境失败: " + e.getMessage(), e);
+            }
+            return out;
+        }
+    }
+
+    @Override
     public List<String> listEnvironments() {
         synchronized (lock) {
             List<String> out = new ArrayList<>();

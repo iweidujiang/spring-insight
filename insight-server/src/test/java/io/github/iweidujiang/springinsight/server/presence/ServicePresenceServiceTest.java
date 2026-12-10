@@ -133,6 +133,39 @@ class ServicePresenceServiceTest {
     }
 
     /**
+     * 没有环境名时这一列为空；心跳和链路上的环境名会一起显示。
+     */
+    @Test
+    void missingEnvStaysBlankAndKnownEnvsAreJoined() {
+        long now = System.currentTimeMillis();
+        when(persistence.getLastActivityEpochMsByService()).thenReturn(Map.of(
+                "bare", now,
+                "order", now));
+        when(persistence.environmentsByService()).thenReturn(Map.of(
+                "order", List.of("prod", "dev")));
+        heartbeatStore.record("order", now, "dev");
+        heartbeatStore.record("bare", now, null);
+        heartbeatStore.record("hb-only", now, "staging");
+
+        List<Map<String, Object>> rows = service.listPresence();
+        assertEquals("", rows.stream()
+                .filter(r -> "bare".equals(r.get("service_name")))
+                .findFirst()
+                .orElseThrow()
+                .get("env"));
+        assertEquals("dev、prod", rows.stream()
+                .filter(r -> "order".equals(r.get("service_name")))
+                .findFirst()
+                .orElseThrow()
+                .get("env"));
+        assertEquals("staging", rows.stream()
+                .filter(r -> "hb-only".equals(r.get("service_name")))
+                .findFirst()
+                .orElseThrow()
+                .get("env"));
+    }
+
+    /**
      * mergeActivity 取较新者。
      */
     @Test
