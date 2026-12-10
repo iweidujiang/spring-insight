@@ -37,9 +37,10 @@ public class ServiceHealthController {
     @GetMapping("/health")
     @Operation(summary = "服务健康评分")
     public ResponseEntity<?> health(
-            @RequestParam(value = "hours", defaultValue = "1") int hours) {
+            @RequestParam(value = "hours", defaultValue = "1") int hours,
+            @RequestParam(value = "env", required = false) String env) {
         try {
-            List<Map<String, Object>> rows = healthScoreService.listServiceHealth(hours);
+            List<Map<String, Object>> rows = healthScoreService.listServiceHealth(hours, env);
             return ResponseEntity.ok(rows);
         } catch (Exception e) {
             log.error("获取服务健康评分失败", e);

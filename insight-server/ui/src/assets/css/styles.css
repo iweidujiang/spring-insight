@@ -641,6 +641,23 @@ samp {
   gap: 0.5rem;
 }
 
+.si-env {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-right: 0.25rem;
+}
+
+.si-env__label {
+  font-size: 0.75rem;
+  color: var(--si-muted, #8b949e);
+  white-space: nowrap;
+}
+
+.si-env__select {
+  width: 7.25rem;
+}
+
 .si-user {
   display: inline-flex;
   align-items: center;

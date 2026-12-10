@@ -271,6 +271,7 @@ import {
   persistWindow,
   persistService,
   resolveWindow,
+  resolveEnv,
   resolveService,
   windowHours,
   windowQueryPatch,
@@ -417,7 +418,8 @@ const buildShareQuery = () =>
     minDurationMs: minDurationMs.value > 0 ? String(minDurationMs.value) : null,
     pathPrefix: pathPrefix.value.trim() || null,
     limit: limit.value !== 50 ? String(limit.value) : null,
-    q: query.value.trim() || null
+    q: query.value.trim() || null,
+    env: resolveEnv(route.query) || null
   })
 
 /**
@@ -503,7 +505,8 @@ const loadData = async () => {
       status: statusFilter.value,
       q: query.value,
       minDurationMs: minDurationMs.value,
-      pathPrefix: pathPrefix.value
+      pathPrefix: pathPrefix.value,
+      env: resolveEnv(route.query)
     })
   } catch (error) {
     console.error('加载链路数据失败:', error)
@@ -521,7 +524,7 @@ const onFilterChange = async () => {
 
 const loadServices = async () => {
   try {
-    services.value = await ApiService.getServiceNames()
+    services.value = await ApiService.getServiceNames(resolveEnv(route.query))
   } catch (error) {
     console.error('加载服务列表失败:', error)
   }
@@ -668,6 +671,7 @@ watch(
   () => {
     if (route.path !== '/traces') return
     applyRouteQuery()
+    loadServices()
     loadData()
   }
 )

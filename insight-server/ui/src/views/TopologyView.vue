@@ -444,6 +444,7 @@ import {
   mergeQuery,
   persistWindow,
   persistService,
+  resolveEnv,
   resolveWindow,
   windowHours,
   windowQueryPatch,
@@ -1030,6 +1031,7 @@ const loadData = async () => {
     selection.value = { kind: null, service: '' }
     edgeExplain.value = null
     const window = observationWindow.value
+    const env = resolveEnv(route.query)
     const capacity = await ApiService.getStorageCapacity()
     if (capacity.queryOverBudget) {
       queryBudgetHint.value = queryTooLargeMessage({
@@ -1038,23 +1040,24 @@ const loadData = async () => {
       })
     }
     const [deps, names, latency, recent, healthResult, presenceRows] = await Promise.all([
-      ApiService.getServiceDependencies(window).catch((err) => {
+      ApiService.getServiceDependencies(window, env).catch((err) => {
         if (isQueryTooLargeError(err)) {
           queryBudgetHint.value = queryTooLargeMessage(queryTooLargeDetail(err))
           return []
         }
         throw err
       }),
-      ApiService.getServiceNames(),
-      ApiService.getServiceLatency(window, 200),
+      ApiService.getServiceNames(env),
+      ApiService.getServiceLatency(window, 200, env),
       ApiService.getRecentTraces({
         window:
           window.kind === 'rolling' && window.hours === 0
             ? { kind: 'rolling', hours: 168 }
             : window,
-        limit: 12
+        limit: 12,
+        env
       }),
-      ApiService.getServiceHealth(window).then(
+      ApiService.getServiceHealth(window, env).then(
         (rows) => {
           const map: Record<string, ServiceHealthInfo> = {}
           rows.forEach((row) => {
@@ -1143,6 +1146,14 @@ const applyRouteSelection = () => {
 }
 
 const handleResize = () => topologyChart?.resize()
+
+watch(
+  () => resolveEnv(route.query),
+  () => {
+    if (route.path !== '/topology') return
+    void loadData()
+  }
+)
 
 onMounted(async () => {
   updateCurrentTime()

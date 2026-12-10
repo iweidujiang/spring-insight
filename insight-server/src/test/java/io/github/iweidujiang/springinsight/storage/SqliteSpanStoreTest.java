@@ -100,4 +100,35 @@ class SqliteSpanStoreTest {
         assertTrue(names.contains("idx_span_start_error"));
         assertTrue(names.contains("idx_span_start_component"));
     }
+
+    @Test
+    void envFilterKeepsOnlyMatchingSpansAndTraces() {
+        long now = System.currentTimeMillis();
+        TraceSpan dev = new TraceSpan();
+        dev.setTraceId("t-dev");
+        dev.setSpanId("s-dev");
+        dev.setServiceName("order");
+        dev.setRemoteService("user");
+        dev.setStartTime(now - 1_000);
+        dev.setDurationMs(20L);
+        dev.setSuccess(true);
+        dev.addTag("insight.env", "dev");
+        TraceSpan prod = new TraceSpan();
+        prod.setTraceId("t-prod");
+        prod.setSpanId("s-prod");
+        prod.setServiceName("order");
+        prod.setRemoteService("pay");
+        prod.setStartTime(now - 1_000);
+        prod.setDurationMs(30L);
+        prod.setSuccess(true);
+        prod.addTag("insight.env", "prod");
+        store.saveAll(List.of(dev, prod));
+
+        assertEquals(List.of("dev", "prod"), store.listEnvironments());
+        assertEquals(1, store.aggregateDependencies(now - 60_000, now + 1_000, "dev").size());
+        assertEquals("user", store.aggregateDependencies(now - 60_000, now + 1_000, "dev").get(0).targetService());
+        assertEquals(1, store.listTraces(now - 60_000, null, "all", null, 0, null, 0, 20, "time_desc", "dev").size());
+        assertEquals(2, store.listTraces(now - 60_000, null, "all", null, 0, null, 0, 20, "time_desc", null).size());
+        assertEquals(1L, store.aggregateSnapshot(now - 60_000, now + 1_000, null, "dev").get(0).spanCount());
+    }
 }

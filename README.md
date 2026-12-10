@@ -92,7 +92,7 @@ spring:
 ```yaml
 spring:
   insight:
-    # env: prod                         # 环境名，随心跳和链路上报；不填则不带。详情标签可见，还不能按环境筛选
+    # env: prod                         # 环境名，随心跳和链路上报；不填则不带。控制台顶栏可按它筛选
     jdbc-tracing-enabled: true          # 慢 SQL / 错误进「数据库」页；应用有 MyBatis 时，SQL 链路会带上 Mapper 方法名
     # jdbc-slow-threshold-ms: 500
     # redis-tracing-enabled: true       # 慢命令 / 错误进「缓存」页
@@ -142,7 +142,7 @@ Spring Boot **2.7.x** 请使用 Boot2 坐标（`spring-insight-agent-starter-boo
 | 数据库 / 缓存 / 消息 | JDBC / Redis / Rabbit / Kafka 追踪（默认关）；SQL 指纹与缓存按命令汇总；侧栏「消息」分开看 Rabbit 目的地和 Kafka Topic；均可与链路互相跳转 |
 | 错误与告警 | 错误分析；告警历史；钉钉 / 飞书 / 企微 / 邮件 / Webhook，消息可带深链回控制台 |
 | 服务与 JVM | 服务列表 / 详情；在线 / 沉默（可合并心跳）；关于页可见推荐 Agent 版本；可选 JVM 运行时曲线 |
-| 体验 | 统一时间窗（近 N 小时或自定义起止）；亮 / 暗 / 跟随系统主题 |
+| 体验 | 统一时间窗（近 N 小时或自定义起止）；顶栏可按环境筛选，仪表盘、拓扑和链路一起变；亮 / 暗 / 跟随系统主题 |
 
 ---
 

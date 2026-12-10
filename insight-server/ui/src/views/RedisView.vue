@@ -155,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { InfoFilled, Box } from '@element-plus/icons-vue'
 import SiAlert from '../components/SiAlert.vue'
@@ -178,6 +178,7 @@ import {
 import {
   mergeQuery,
   persistWindow,
+  resolveEnv,
   resolveWindow,
   windowHours,
   windowQueryPatch,
@@ -344,7 +345,7 @@ const goTrace = (traceId: string, spanId?: string) => {
 
 const loadServices = async () => {
   try {
-    services.value = await ApiService.getServiceNames()
+    services.value = await ApiService.getServiceNames(resolveEnv(route.query))
   } catch {
     services.value = []
   }
@@ -357,7 +358,8 @@ const load = async () => {
     summary.value = await ApiService.getRedisSummary(
       observationWindow.value,
       selectedService.value || undefined,
-      50
+      50,
+      resolveEnv(route.query)
     )
   } catch {
     summary.value = null
@@ -366,6 +368,15 @@ const load = async () => {
     loading.value = false
   }
 }
+
+watch(
+  () => resolveEnv(route.query),
+  () => {
+    if (route.path !== '/redis') return
+    void loadServices()
+    void load()
+  }
+)
 
 onMounted(async () => {
   await loadPreviewPolicy()

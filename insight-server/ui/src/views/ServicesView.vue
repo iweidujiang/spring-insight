@@ -56,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Monitor } from '@element-plus/icons-vue'
 import { ApiService } from '../services/ApiService'
@@ -73,6 +73,7 @@ import { emptyInRangeShort, loadFailedMessage } from '../utils/timeRange'
 import {
   mergeQuery,
   persistWindow,
+  resolveEnv,
   resolveWindow,
   windowHours,
   windowQueryPatch,
@@ -141,7 +142,8 @@ const onWindowChange = () => {
   load()
 }
 
-const navWindowQuery = () => mergeQuery({}, windowQueryPatch(observationWindow.value))
+const navWindowQuery = () =>
+  mergeQuery(windowQueryPatch(observationWindow.value), { env: resolveEnv(route.query) || null })
 
 const goDetail = (row: ServiceRow) => {
   const name = String(row.serviceName || '').trim()
@@ -175,8 +177,9 @@ const load = async () => {
   loading.value = true
   loadError.value = ''
   try {
+    const env = resolveEnv(route.query)
     const [latency, presenceRows] = await Promise.all([
-      ApiService.getServiceLatency(observationWindow.value, 200),
+      ApiService.getServiceLatency(observationWindow.value, 200, env),
       ApiService.getServicePresence()
     ])
     const presenceByName = new Map(
@@ -212,6 +215,8 @@ const load = async () => {
 
     if (mapped.length > 0) {
       rows.value = mapped
+    } else if (env) {
+      rows.value = []
     } else if (presenceRows.length > 0) {
       rows.value = presenceRows
         .slice()
@@ -228,7 +233,7 @@ const load = async () => {
           staleThresholdMinutes: row.staleThresholdMinutes
         }))
     } else {
-      const names = await ApiService.getServiceNames()
+      const names = await ApiService.getServiceNames(env)
       rows.value = names
         .map((n) => String(n || '').trim())
         .filter(Boolean)
@@ -250,6 +255,14 @@ const load = async () => {
     loading.value = false
   }
 }
+
+watch(
+  () => resolveEnv(route.query),
+  () => {
+    if (route.path !== '/services') return
+    void load()
+  }
+)
 
 onMounted(() => {
   observationWindow.value = resolveWindow(route.query, 24)

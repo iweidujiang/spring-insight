@@ -94,30 +94,38 @@ public class FileSpanStore implements SpanStore {
     }
 
     @Override
-    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs, String service) {
-        return memory.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, service);
+    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs,
+                                                    String service, String env) {
+        return memory.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, service, env);
     }
 
     @Override
-    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs) {
-        return memory.aggregateDependencies(fromInclusiveMs, toExclusiveMs);
+    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs, String env) {
+        return memory.aggregateDependencies(fromInclusiveMs, toExclusiveMs, env);
     }
 
     @Override
-    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs) {
-        return memory.snapshotErrors(fromInclusiveMs, toExclusiveMs);
+    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs, String env) {
+        return memory.snapshotErrors(fromInclusiveMs, toExclusiveMs, env);
+    }
+
+    @Override
+    public List<String> listEnvironments() {
+        return memory.listEnvironments();
     }
 
     @Override
     public List<TraceSummary> listTraces(long sinceEpoch, String service, String status, String query,
-                                          long minDurationMs, String pathPrefix, int offset, int limit, String sort) {
-        return memory.listTraces(sinceEpoch, service, status, query, minDurationMs, pathPrefix, offset, limit, sort);
+                                          long minDurationMs, String pathPrefix, int offset, int limit,
+                                          String sort, String env) {
+        return memory.listTraces(
+                sinceEpoch, service, status, query, minDurationMs, pathPrefix, offset, limit, sort, env);
     }
 
     @Override
     public long countTraces(long sinceEpoch, String service, String status, String query,
-                            long minDurationMs, String pathPrefix) {
-        return memory.countTraces(sinceEpoch, service, status, query, minDurationMs, pathPrefix);
+                            long minDurationMs, String pathPrefix, String env) {
+        return memory.countTraces(sinceEpoch, service, status, query, minDurationMs, pathPrefix, env);
     }
 
     @Override

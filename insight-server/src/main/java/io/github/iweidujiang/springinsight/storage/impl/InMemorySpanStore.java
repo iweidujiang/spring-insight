@@ -2,6 +2,7 @@ package io.github.iweidujiang.springinsight.storage.impl;
 
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
@@ -11,7 +12,9 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -110,48 +113,114 @@ public class InMemorySpanStore implements SpanStore {
 
     @Override
     public List<ServiceAggregate> aggregateSnapshot(long sinceEpoch, String service) {
+        return aggregateSnapshot(sinceEpoch, 0L, service, null);
+    }
+
+    @Override
+    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs,
+                                                    String service, String env) {
         synchronized (lock) {
-            return ServiceAggregateCalculator.fromSpans(spans, sinceEpoch, service);
+            return ServiceAggregateCalculator.fromSpans(
+                    spansInEnv(env), fromInclusiveMs, toExclusiveMs, service);
         }
     }
 
     @Override
-    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs, String service) {
+    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs, String env) {
         synchronized (lock) {
-            return ServiceAggregateCalculator.fromSpans(spans, fromInclusiveMs, toExclusiveMs, service);
+            return DependencyEdgeCalculator.fromSpans(spansInEnv(env), fromInclusiveMs, toExclusiveMs);
         }
     }
 
     @Override
-    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs) {
+    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs, String env) {
         synchronized (lock) {
-            return DependencyEdgeCalculator.fromSpans(spans, fromInclusiveMs, toExclusiveMs);
+            return DependencyEdgeCalculator.errorSpans(spansInEnv(env), fromInclusiveMs, toExclusiveMs);
         }
     }
 
     @Override
-    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs) {
+    public List<String> listEnvironments() {
         synchronized (lock) {
-            return DependencyEdgeCalculator.errorSpans(spans, fromInclusiveMs, toExclusiveMs);
+            Set<String> names = new LinkedHashSet<>();
+            for (TraceSpan span : spans) {
+                String env = SpanEnv.of(span);
+                if (!env.isEmpty()) {
+                    names.add(env);
+                }
+            }
+            List<String> out = new ArrayList<>(names);
+            out.sort(String::compareTo);
+            return out;
         }
     }
 
     @Override
     public List<TraceSummary> listTraces(long sinceEpoch, String service, String status, String query,
-                                          long minDurationMs, String pathPrefix, int offset, int limit, String sort) {
+                                          long minDurationMs, String pathPrefix, int offset, int limit,
+                                          String sort, String env) {
         synchronized (lock) {
-            return TraceSummaryCalculator.page(
-                    TraceSummaryCalculator.collect(spans, sinceEpoch, service, status, query, minDurationMs, pathPrefix),
-                    offset, limit, sort);
+            List<TraceSummary> rows = TraceSummaryCalculator.collect(
+                    spans, sinceEpoch, service, status, query, minDurationMs, pathPrefix);
+            return TraceSummaryCalculator.page(keepTracesInEnv(rows, sinceEpoch, env), offset, limit, sort);
         }
     }
 
     @Override
     public long countTraces(long sinceEpoch, String service, String status, String query,
-                            long minDurationMs, String pathPrefix) {
+                            long minDurationMs, String pathPrefix, String env) {
         synchronized (lock) {
-            return TraceSummaryCalculator.collect(spans, sinceEpoch, service, status, query, minDurationMs, pathPrefix).size();
+            List<TraceSummary> rows = TraceSummaryCalculator.collect(
+                    spans, sinceEpoch, service, status, query, minDurationMs, pathPrefix);
+            return keepTracesInEnv(rows, sinceEpoch, env).size();
         }
+    }
+
+    /**
+     * 环境为空时返回内部列表本身，调用方不得修改。
+     */
+    private List<TraceSpan> spansInEnv(String env) {
+        String wanted = SpanEnv.normalize(env);
+        if (wanted.isEmpty()) {
+            return spans;
+        }
+        List<TraceSpan> out = new ArrayList<>();
+        for (TraceSpan span : spans) {
+            if (wanted.equals(SpanEnv.of(span))) {
+                out.add(span);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 链路摘要仍按整条 Trace 统计；指定环境时只留下该环境出现过的 Trace。
+     */
+    private List<TraceSummary> keepTracesInEnv(List<TraceSummary> rows, long sinceEpoch, String env) {
+        String wanted = SpanEnv.normalize(env);
+        if (wanted.isEmpty() || rows == null || rows.isEmpty()) {
+            return rows;
+        }
+        long since = Math.max(0L, sinceEpoch);
+        Set<String> ids = new LinkedHashSet<>();
+        for (TraceSpan span : spans) {
+            if (span == null || span.getTraceId() == null || span.getStartTime() == null) {
+                continue;
+            }
+            if (span.getStartTime() < since) {
+                continue;
+            }
+            if (wanted.equals(SpanEnv.of(span))) {
+                ids.add(span.getTraceId());
+            }
+        }
+        List<TraceSummary> out = new ArrayList<>();
+        for (TraceSummary row : rows) {
+            if (row != null && ids.contains(row.traceId())) {
+                out.add(row);
+            }
+        }
+        return out;
     }
 
     /**

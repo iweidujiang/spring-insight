@@ -3,6 +3,7 @@ package io.github.iweidujiang.springinsight.storage.service;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
 import io.github.iweidujiang.springinsight.storage.SnapshotQueryTooLargeException;
+import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.QueryWindow;
 import io.github.iweidujiang.springinsight.storage.SqlFingerprintNormalizer;
 import io.github.iweidujiang.springinsight.storage.impl.TraceSummaryCalculator;
@@ -185,14 +186,27 @@ public class TraceSpanPersistenceService {
     public List<Map<String, Object>> getRecentTraceSummaries(
             QueryWindow window, int limit, String serviceName, String status, String query,
             long minDurationMs, String pathPrefix) {
+        return getRecentTraceSummaries(window, limit, serviceName, status, query, minDurationMs, pathPrefix, null);
+    }
+
+    /**
+     * 按时间窗取最近链路摘要，可只看某一环境。
+     *
+     * @param env 环境名；空白表示不限。链路里至少有一条该环境的 Span 才入选
+     * @return 摘要行
+     */
+    public List<Map<String, Object>> getRecentTraceSummaries(
+            QueryWindow window, int limit, String serviceName, String status, String query,
+            long minDurationMs, String pathPrefix, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
         long sinceTime = w.fromInclusiveMs();
         int max = Math.max(1, Math.min(2000, limit));
+        String wanted = SpanEnv.normalize(env);
         // 大数据量走 SPI 分页聚合，避免复制全量快照
         if (isOverSnapshotBudget()) {
             List<TraceSummary> page = spanStore.listTraces(
                     sinceTime, serviceName, status, query, minDurationMs, pathPrefix,
-                    0, Math.min(2000, Math.max(max, max * 2)), "time_desc");
+                    0, Math.min(2000, Math.max(max, max * 2)), "time_desc", wanted);
             List<Map<String, Object>> out = new ArrayList<>(page.size());
             for (TraceSummary row : page) {
                 if (!w.contains(row.startTime())) {
@@ -205,8 +219,21 @@ public class TraceSpanPersistenceService {
             }
             return out;
         }
+        List<TraceSpan> all = spanStore.snapshot();
         List<TraceSummary> rows = TraceSummaryCalculator.collect(
-                spanStore.snapshot(), sinceTime, serviceName, status, query, minDurationMs, pathPrefix);
+                all, sinceTime, serviceName, status, query, minDurationMs, pathPrefix);
+        if (!wanted.isEmpty()) {
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            for (TraceSpan span : all) {
+                if (span == null || span.getTraceId() == null || !w.contains(n(span.getStartTime()))) {
+                    continue;
+                }
+                if (wanted.equals(SpanEnv.of(span))) {
+                    ids.add(span.getTraceId());
+                }
+            }
+            rows.removeIf(row -> row == null || !ids.contains(row.traceId()));
+        }
         rows.removeIf(row -> !w.contains(row.startTime()));
         rows.sort((a, b) -> Long.compare(b.startTime(), a.startTime()));
         if (rows.size() > max) {
@@ -313,8 +340,19 @@ public class TraceSpanPersistenceService {
      * @return 去重后的服务名列表
      */
     public List<String> getAllServiceNames() {
+        return getAllServiceNames(null);
+    }
+
+    /**
+     * 去重后的服务名。指定环境时只保留该环境出现过的服务。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 服务名
+     */
+    public List<String> getAllServiceNames(String env) {
+        String wanted = SpanEnv.normalize(env);
         if (isOverSnapshotBudget()) {
-            return spanStore.aggregateSnapshot(0L, null).stream()
+            return spanStore.aggregateSnapshot(0L, 0L, null, wanted).stream()
                     .map(ServiceAggregate::serviceName)
                     .filter(Objects::nonNull)
                     .filter(n -> !n.isBlank())
@@ -323,12 +361,21 @@ public class TraceSpanPersistenceService {
                     .collect(Collectors.toList());
         }
         return spanStore.snapshot().stream()
+                .filter(span -> SpanEnv.matches(span, wanted))
                 .map(TraceSpan::getServiceName)
                 .filter(Objects::nonNull)
                 .filter(n -> !n.isBlank())
                 .distinct()
                 .sorted()
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * @return 已上报的环境名，按字典序
+     */
+    public List<String> listEnvironments() {
+        List<String> names = spanStore.listEnvironments();
+        return names == null ? List.of() : names;
     }
 
     /**
@@ -377,8 +424,19 @@ public class TraceSpanPersistenceService {
      * @return 依赖边
      */
     public List<Map<String, Object>> getServiceDependencies(QueryWindow window) {
+        return getServiceDependencies(window, null);
+    }
+
+    /**
+     * 按观测窗和环境取拓扑边。
+     *
+     * @param window 观测窗
+     * @param env    环境名；空白表示不限
+     * @return 依赖边
+     */
+    public List<Map<String, Object>> getServiceDependencies(QueryWindow window, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
-        return getServiceDependenciesBetween(w.fromInclusiveMs(), w.toExclusiveMs());
+        return getServiceDependenciesBetween(w.fromInclusiveMs(), w.toExclusiveMs(), env);
     }
 
     /**
@@ -392,8 +450,18 @@ public class TraceSpanPersistenceService {
      * @return 依赖边汇总（含 last_seen）
      */
     public List<Map<String, Object>> getServiceDependenciesBetween(long fromInclusiveMs, long toExclusiveMs) {
+        return getServiceDependenciesBetween(fromInclusiveMs, toExclusiveMs, null);
+    }
+
+    /**
+     * 半开区间内的拓扑边，可按环境过滤。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 依赖边汇总（含 last_seen）
+     */
+    public List<Map<String, Object>> getServiceDependenciesBetween(long fromInclusiveMs, long toExclusiveMs, String env) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (DependencyEdgeAggregate edge : spanStore.aggregateDependencies(fromInclusiveMs, toExclusiveMs)) {
+        for (DependencyEdgeAggregate edge : spanStore.aggregateDependencies(fromInclusiveMs, toExclusiveMs, env)) {
             if (edge == null || edge.callCount() <= 0) {
                 continue;
             }
@@ -445,8 +513,19 @@ public class TraceSpanPersistenceService {
      * @return hours / from / to / kpis / byRemote / byFingerprint / recent
      */
     public Map<String, Object> getJdbcSummary(QueryWindow window, String serviceName, int recentLimit) {
+        return getJdbcSummary(window, serviceName, recentLimit, null);
+    }
+
+    /**
+     * JDBC 追踪汇总，可按环境过滤。
+     *
+     * @param env 环境名；空白表示不限
+     * @return hours / from / to / kpis / byRemote / byFingerprint / recent
+     */
+    public Map<String, Object> getJdbcSummary(QueryWindow window, String serviceName, int recentLimit, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
         String svc = serviceName != null ? serviceName.trim() : "";
+        String wanted = SpanEnv.normalize(env);
         int recentMax = Math.max(1, Math.min(recentLimit, 200));
 
         List<Long> durations = new ArrayList<>();
@@ -465,6 +544,9 @@ public class TraceSpanPersistenceService {
 
         for (TraceSpan s : heavySnapshot()) {
             if (s == null || !isJdbcComponent(s)) {
+                continue;
+            }
+            if (!SpanEnv.matches(s, wanted)) {
                 continue;
             }
             if (!w.contains(n(s.getStartTime()))) {
@@ -662,8 +744,19 @@ public class TraceSpanPersistenceService {
      * @return hours / kpis / byRemote / byCommand / recent
      */
     public Map<String, Object> getRedisSummary(QueryWindow window, String serviceName, int recentLimit) {
+        return getRedisSummary(window, serviceName, recentLimit, null);
+    }
+
+    /**
+     * Redis 出站汇总，可按环境过滤。
+     *
+     * @param env 环境名；空白表示不限
+     * @return hours / kpis / byRemote / byCommand / recent
+     */
+    public Map<String, Object> getRedisSummary(QueryWindow window, String serviceName, int recentLimit, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
         String svc = serviceName != null ? serviceName.trim() : "";
+        String wanted = SpanEnv.normalize(env);
         int recentMax = Math.max(1, Math.min(recentLimit, 200));
 
         List<Long> durations = new ArrayList<>();
@@ -678,6 +771,9 @@ public class TraceSpanPersistenceService {
 
         for (TraceSpan s : heavySnapshot()) {
             if (s == null || !isRedisComponent(s)) {
+                continue;
+            }
+            if (!SpanEnv.matches(s, wanted)) {
                 continue;
             }
             if (!w.contains(n(s.getStartTime()))) {
@@ -864,8 +960,19 @@ public class TraceSpanPersistenceService {
      * @return hours / kpis / byDestination / byOperation / recent
      */
     public Map<String, Object> getMessagingSummary(QueryWindow window, String serviceName, int recentLimit) {
+        return getMessagingSummary(window, serviceName, recentLimit, null);
+    }
+
+    /**
+     * 消息追踪汇总，可按环境过滤。
+     *
+     * @param env 环境名；空白表示不限
+     * @return hours / kpis / byDestination / byOperation / recent
+     */
+    public Map<String, Object> getMessagingSummary(QueryWindow window, String serviceName, int recentLimit, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
         String svc = serviceName != null ? serviceName.trim() : "";
+        String wanted = SpanEnv.normalize(env);
         int recentMax = Math.max(1, Math.min(recentLimit, 200));
 
         List<Long> durations = new ArrayList<>();
@@ -881,6 +988,9 @@ public class TraceSpanPersistenceService {
         for (TraceSpan s : heavySnapshot()) {
             String system = messagingSystem(s);
             if (system.isEmpty()) {
+                continue;
+            }
+            if (!SpanEnv.matches(s, wanted)) {
                 continue;
             }
             if (!w.contains(n(s.getStartTime()))) {
@@ -1069,10 +1179,21 @@ public class TraceSpanPersistenceService {
      * @return 按服务 Span 数
      */
     public List<Map<String, Object>> getSpanCountByService(QueryWindow window) {
+        return getSpanCountByService(window, null);
+    }
+
+    /**
+     * 按观测窗和环境统计各服务 Span 数。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 按服务 Span 数
+     */
+    public List<Map<String, Object>> getSpanCountByService(QueryWindow window, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(0);
         long sinceTime = w.fromInclusiveMs();
+        String wanted = SpanEnv.normalize(env);
         if (isOverSnapshotBudget()) {
-            return spanStore.aggregateSnapshot(sinceTime, null).stream()
+            return spanStore.aggregateSnapshot(sinceTime, 0L, null, wanted).stream()
                     .sorted((a, b) -> Long.compare(b.spanCount(), a.spanCount()))
                     .map(a -> {
                         Map<String, Object> row = new LinkedHashMap<>();
@@ -1084,6 +1205,9 @@ public class TraceSpanPersistenceService {
         }
         Map<String, Long> counts = new HashMap<>();
         for (TraceSpan s : spanStore.snapshot()) {
+            if (!SpanEnv.matches(s, wanted)) {
+                continue;
+            }
             if (!w.contains(n(s.getStartTime()))) {
                 continue;
             }
@@ -1119,8 +1243,18 @@ public class TraceSpanPersistenceService {
      * @return 有错误的服务分析
      */
     public List<Map<String, Object>> findHighErrorServices(QueryWindow window) {
+        return findHighErrorServices(window, null);
+    }
+
+    /**
+     * 按观测窗和环境找高错误服务。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 有错误的服务分析
+     */
+    public List<Map<String, Object>> findHighErrorServices(QueryWindow window, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
-        return findHighErrorServicesBetween(w.fromInclusiveMs(), w.toExclusiveMs());
+        return findHighErrorServicesBetween(w.fromInclusiveMs(), w.toExclusiveMs(), env);
     }
 
     /**
@@ -1141,9 +1275,20 @@ public class TraceSpanPersistenceService {
      * @return 有错误的服务行
      */
     public List<Map<String, Object>> findHighErrorServicesBetween(long fromInclusiveMs, long toExclusiveMs) {
+        return findHighErrorServicesBetween(fromInclusiveMs, toExclusiveMs, null);
+    }
+
+    /**
+     * 半开区间内高错误服务，可按环境过滤。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 有错误的服务行
+     */
+    public List<Map<String, Object>> findHighErrorServicesBetween(long fromInclusiveMs, long toExclusiveMs, String env) {
+        String wanted = SpanEnv.normalize(env);
         if (isOverSnapshotBudget()) {
             List<Map<String, Object>> out = new ArrayList<>();
-            for (ServiceAggregate a : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null)) {
+            for (ServiceAggregate a : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null, wanted)) {
                 if (a.errorCount() <= 0L || a.spanCount() <= 0L) {
                     continue;
                 }
@@ -1161,6 +1306,9 @@ public class TraceSpanPersistenceService {
         }
         Map<String, long[]> agg = new HashMap<>();
         for (TraceSpan s : spanStore.snapshot()) {
+            if (!SpanEnv.matches(s, wanted)) {
+                continue;
+            }
             long t = n(s.getStartTime());
             if (fromInclusiveMs > 0L && t < fromInclusiveMs) {
                 continue;
@@ -1298,8 +1446,19 @@ public class TraceSpanPersistenceService {
      * @return 含 by_service / by_status_code / by_exception 的结构
      */
     public Map<String, Object> findErrorBreakdown(QueryWindow window) {
+        return findErrorBreakdown(window, null);
+    }
+
+    /**
+     * 错误分析增强，可按环境过滤。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 含 by_service / by_status_code / by_exception 的结构
+     */
+    public Map<String, Object> findErrorBreakdown(QueryWindow window, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
-        List<Map<String, Object>> byService = findHighErrorServices(w);
+        String wanted = SpanEnv.normalize(env);
+        List<Map<String, Object>> byService = findHighErrorServices(w, wanted);
 
         Map<String, Map<String, Object>> statusBuckets = new HashMap<>();
         Map<String, Map<String, Object>> exceptionBuckets = new HashMap<>();
@@ -1307,7 +1466,7 @@ public class TraceSpanPersistenceService {
         long totalErrorSpans = 0L;
 
         // 仅加载错误 Span，避免超预算时全表 payload 扫描
-        for (TraceSpan s : spanStore.snapshotErrors(w.fromInclusiveMs(), w.toExclusiveMs())) {
+        for (TraceSpan s : spanStore.snapshotErrors(w.fromInclusiveMs(), w.toExclusiveMs(), wanted)) {
             if (s == null || !w.contains(n(s.getStartTime())) || !isError(s)) {
                 continue;
             }
@@ -1412,8 +1571,18 @@ public class TraceSpanPersistenceService {
      * @return 延迟摘要
      */
     public List<Map<String, Object>> getServiceLatencySummaries(QueryWindow window, int limit) {
+        return getServiceLatencySummaries(window, limit, null);
+    }
+
+    /**
+     * 按观测窗和环境取服务延迟摘要。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 延迟摘要
+     */
+    public List<Map<String, Object>> getServiceLatencySummaries(QueryWindow window, int limit, String env) {
         QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
-        return getServiceLatencySummariesBetween(w.fromInclusiveMs(), w.toExclusiveMs(), limit);
+        return getServiceLatencySummariesBetween(w.fromInclusiveMs(), w.toExclusiveMs(), limit, env);
     }
 
     /**
@@ -1426,10 +1595,22 @@ public class TraceSpanPersistenceService {
      */
     public List<Map<String, Object>> getServiceLatencySummariesBetween(
             long fromInclusiveMs, long toExclusiveMs, int limit) {
+        return getServiceLatencySummariesBetween(fromInclusiveMs, toExclusiveMs, limit, null);
+    }
+
+    /**
+     * 半开区间内服务延迟摘要，可按环境过滤。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 延迟摘要
+     */
+    public List<Map<String, Object>> getServiceLatencySummariesBetween(
+            long fromInclusiveMs, long toExclusiveMs, int limit, String env) {
+        String wanted = SpanEnv.normalize(env);
         if (isOverSnapshotBudget() || toExclusiveMs > 0L) {
             int max = Math.max(1, limit);
             List<Map<String, Object>> fromAgg = new ArrayList<>();
-            for (ServiceAggregate a : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null)) {
+            for (ServiceAggregate a : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null, wanted)) {
                 if (a.spanCount() <= 0L) {
                     continue;
                 }
@@ -1453,7 +1634,7 @@ public class TraceSpanPersistenceService {
             }
             return fromAgg;
         }
-        return getServiceLatencySummariesSince(fromInclusiveMs, limit);
+        return getServiceLatencySummariesSince(fromInclusiveMs, limit, wanted);
     }
 
     /**
@@ -1464,12 +1645,23 @@ public class TraceSpanPersistenceService {
      * @return 含 {@code service_name} / {@code p95_ms} / {@code span_count} 等
      */
     public List<Map<String, Object>> getServiceLatencySummariesSince(long sinceEpochMs, int limit) {
+        return getServiceLatencySummariesSince(sinceEpochMs, limit, null);
+    }
+
+    /**
+     * 自某时刻起的服务延迟摘要，可按环境过滤。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 含 {@code service_name} / {@code p95_ms} / {@code span_count} 等
+     */
+    public List<Map<String, Object>> getServiceLatencySummariesSince(long sinceEpochMs, int limit, String env) {
         long sinceTime = sinceEpochMs;
         int max = Math.max(1, limit);
+        String wanted = SpanEnv.normalize(env);
 
         if (isOverSnapshotBudget()) {
             List<Map<String, Object>> fromAgg = new ArrayList<>();
-            for (ServiceAggregate a : spanStore.aggregateSnapshot(sinceTime, null)) {
+            for (ServiceAggregate a : spanStore.aggregateSnapshot(sinceTime, 0L, null, wanted)) {
                 if (a.spanCount() <= 0L) {
                     continue;
                 }
@@ -1498,7 +1690,7 @@ public class TraceSpanPersistenceService {
         Map<String, Acc> byService = new HashMap<>();
 
         for (TraceSpan s : spanStore.snapshot()) {
-            if (s == null || n(s.getStartTime()) < sinceTime) {
+            if (s == null || n(s.getStartTime()) < sinceTime || !SpanEnv.matches(s, wanted)) {
                 continue;
             }
             String name = s.getServiceName();

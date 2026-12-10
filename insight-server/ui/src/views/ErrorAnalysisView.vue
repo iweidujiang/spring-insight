@@ -241,6 +241,7 @@ import { formatHoursLabel, loadFailedMessage, queryTooLargeMessage } from '../ut
 import {
   mergeQuery,
   persistWindow,
+  resolveEnv,
   resolveWindow,
   windowHours,
   windowQueryPatch,
@@ -499,7 +500,7 @@ const viewServiceDetails = (serviceName: string) => {
   if (!name) return
   router.push({
     path: `/services/${encodeURIComponent(name)}`,
-    query: mergeQuery({}, windowQueryPatch(observationWindow.value))
+    query: mergeQuery(windowQueryPatch(observationWindow.value), { env: resolveEnv(route.query) || null })
   })
 }
 
@@ -508,7 +509,8 @@ const viewCategoryTraces = (key: string) => {
     path: '/traces',
     query: mergeQuery(windowQueryPatch(observationWindow.value), {
       status: 'error',
-      q: key
+      q: key,
+      env: resolveEnv(route.query) || null
     })
   })
 }
@@ -516,7 +518,10 @@ const viewCategoryTraces = (key: string) => {
 const goErrorTraces = () => {
   router.push({
     path: '/traces',
-    query: mergeQuery(windowQueryPatch(observationWindow.value), { status: 'error' })
+    query: mergeQuery(windowQueryPatch(observationWindow.value), {
+      status: 'error',
+      env: resolveEnv(route.query) || null
+    })
   })
 }
 
@@ -588,7 +593,7 @@ const loadData = async () => {
     } catch {
       // 容量探测失败不阻断主数据
     }
-    const breakdown = await ApiService.getErrorBreakdown(observationWindow.value)
+    const breakdown = await ApiService.getErrorBreakdown(observationWindow.value, resolveEnv(route.query))
     errorAnalysis.value = breakdown.byService
     byStatusCode.value = breakdown.byStatusCode
     byException.value = breakdown.byException
@@ -616,6 +621,14 @@ const handleResize = () => {
 watch(() => errorAnalysis.value.length, async () => {
   if (!loading.value) await ensureCharts()
 })
+
+watch(
+  () => resolveEnv(route.query),
+  () => {
+    if (route.path !== '/error-analysis') return
+    void loadData()
+  }
+)
 
 onMounted(async () => {
   updateCurrentTime()

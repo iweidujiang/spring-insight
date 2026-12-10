@@ -1,5 +1,6 @@
 package io.github.iweidujiang.springinsight.server.health;
 
+import io.github.iweidujiang.springinsight.storage.QueryWindow;
 import io.github.iweidujiang.springinsight.storage.service.TraceSpanPersistenceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -31,8 +32,18 @@ public class HealthScoreService {
      * @return 导出行列表
      */
     public List<Map<String, Object>> listServiceHealth(int hours) {
+        return listServiceHealth(hours, null);
+    }
+
+    /**
+     * 按时间窗和环境聚合各服务健康分。
+     *
+     * @param env 环境名；空白表示不限
+     * @return 导出行列表
+     */
+    public List<Map<String, Object>> listServiceHealth(int hours, String env) {
         List<Map<String, Object>> latency =
-                persistenceService.getServiceLatencySummaries(hours, MAX_SERVICES);
+                persistenceService.getServiceLatencySummaries(QueryWindow.ofHours(hours), MAX_SERVICES, env);
         List<Map<String, Object>> out = new ArrayList<>(latency.size());
         for (Map<String, Object> row : latency) {
             if (row == null) {

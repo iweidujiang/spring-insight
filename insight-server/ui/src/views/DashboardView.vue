@@ -529,6 +529,7 @@ import {
 import {
   mergeQuery,
   persistWindow,
+  resolveEnv,
   resolveWindow,
   windowHours,
   windowQueryPatch,
@@ -1103,7 +1104,8 @@ const onKpiClick = (stat: DashKpi) => {
 }
 
 const goTopology = () => router.push({ path: '/topology', query: navWindowQuery() })
-const navWindowQuery = () => mergeQuery({}, windowQueryPatch(observationWindow.value))
+const navWindowQuery = () =>
+  mergeQuery(windowQueryPatch(observationWindow.value), { env: resolveEnv(route.query) || null })
 
 const goJdbc = () => router.push({ path: '/jdbc', query: navWindowQuery() })
 const goRedis = () => router.push({ path: '/redis', query: navWindowQuery() })
@@ -1521,6 +1523,7 @@ const loadData = async () => {
     loadError.value = ''
     queryBudgetHint.value = ''
     const window = observationWindow.value
+    const env = resolveEnv(route.query)
     const h = hours.value
     const capacity = await ApiService.getStorageCapacity()
     if (capacity.queryOverBudget) {
@@ -1542,24 +1545,25 @@ const loadData = async () => {
       redisSummary,
       budgets
     ] = await Promise.all([
-      ApiService.getServiceNames(),
-      ApiService.getServiceDependencies(window).catch((err) => {
+      ApiService.getServiceNames(env),
+      ApiService.getServiceDependencies(window, env).catch((err) => {
         if (isQueryTooLargeError(err)) {
           queryBudgetHint.value = queryTooLargeMessage(queryTooLargeDetail(err))
           return []
         }
         throw err
       }),
-      ApiService.getServiceStats(window),
-      ApiService.getServiceLatency(window, 20),
-      ApiService.getErrorAnalysis(window),
+      ApiService.getServiceStats(window, env),
+      ApiService.getServiceLatency(window, 20, env),
+      ApiService.getErrorAnalysis(window, env),
       ApiService.getCollectorStats(),
       ApiService.getRecentTraces({
         window:
           window.kind === 'rolling' && window.hours === 0
             ? { kind: 'rolling', hours: 168 }
             : window,
-        limit: 16
+        limit: 16,
+        env
       }),
       ApiService.getPeriodInsight(window).catch((err) => {
         if (isQueryTooLargeError(err)) {
@@ -1568,13 +1572,13 @@ const loadData = async () => {
         }
         throw err
       }),
-      ApiService.getJdbcSummary(window, undefined, 1).catch((err) => {
+      ApiService.getJdbcSummary(window, undefined, 1, env).catch((err) => {
         if (isQueryTooLargeError(err)) {
           queryBudgetHint.value = queryTooLargeMessage(queryTooLargeDetail(err))
         }
         return null
       }),
-      ApiService.getRedisSummary(window, undefined, 1).catch((err) => {
+      ApiService.getRedisSummary(window, undefined, 1, env).catch((err) => {
         if (isQueryTooLargeError(err)) {
           queryBudgetHint.value = queryTooLargeMessage(queryTooLargeDetail(err))
         }
@@ -1770,6 +1774,14 @@ const loadLayoutConfig = async () => {
     templates.value = []
   }
 }
+
+watch(
+  () => resolveEnv(route.query),
+  () => {
+    if (route.path !== '/') return
+    void loadData()
+  }
+)
 
 onMounted(async () => {
   updateCurrentTime()

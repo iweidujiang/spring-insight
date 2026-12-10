@@ -2,6 +2,7 @@ package io.github.iweidujiang.springinsight.storage.service;
 
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.storage.QueryWindow;
 import io.github.iweidujiang.springinsight.storage.impl.InMemorySpanStore;
 import org.junit.jupiter.api.Test;
 
@@ -525,6 +526,39 @@ class TraceListFilterTest {
         List<Map<String, Object>> hotEdges = (List<Map<String, Object>>) window.get("hotEdges");
         assertEquals(1, hotEdges.size());
         assertEquals("sca-order", hotEdges.get(0).get("targetService"));
+    }
+
+    @Test
+    void envFilterAlignsTopologyTracesAndCounts() {
+        long now = System.currentTimeMillis();
+        TraceSpan dev = span("order", "t-dev", "GET /dev", true, now - 1_000, 40);
+        dev.addTag("insight.env", "dev");
+        dev.setRemoteService("user");
+        TraceSpan prod = span("order", "t-prod", "GET /prod", true, now - 1_000, 80);
+        prod.addTag("insight.env", "prod");
+        prod.setRemoteService("pay");
+        TraceSpan bare = span("order", "t-bare", "GET /bare", true, now - 500, 10);
+        bare.setRemoteService("stock");
+
+        TraceSpanPersistenceService persistence = persistence(dev, prod, bare);
+        assertEquals(List.of("dev", "prod"), persistence.listEnvironments());
+
+        List<Map<String, Object>> edges = persistence.getServiceDependencies(QueryWindow.ofHours(24), "dev");
+        assertEquals(1, edges.size());
+        assertEquals("user", edges.get(0).get("target_service"));
+
+        List<Map<String, Object>> traces = persistence.getRecentTraceSummaries(
+                QueryWindow.ofHours(24), 20, null, "all", null, 0, null, "dev");
+        assertEquals(1, traces.size());
+        assertEquals("t-dev", traces.get(0).get("traceId"));
+
+        long devSpans = persistence.getSpanCountByService(QueryWindow.ofHours(24), "dev").stream()
+                .mapToLong(row -> ((Number) row.get("span_count")).longValue())
+                .sum();
+        assertEquals(1L, devSpans);
+
+        assertEquals(3, persistence.getRecentTraceSummaries(24, 20, null, "all", null, 0, null).size());
+        assertEquals(3, persistence.getServiceDependencies(QueryWindow.ofHours(24)).size());
     }
 
     @Test

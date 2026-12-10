@@ -4,6 +4,7 @@ import type { LocationQuery, RouteLocationRaw } from 'vue-router'
 const HOURS_KEY = 'si.ui.hours'
 const WINDOW_KEY = 'si.ui.window'
 const SERVICE_KEY = 'si.ui.service'
+const ENV_KEY = 'si.ui.env'
 
 const OBSERVATION_PATHS = new Set([
   '/',
@@ -177,6 +178,40 @@ export function persistService(service: string): void {
 }
 
 /**
+ * 读取记住的环境名。空表示全部环境。
+ */
+export function readStoredEnv(): string {
+  try {
+    return sessionStorage.getItem(ENV_KEY)?.trim() || ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 记住环境；空字符串则清除，表示看全部。
+ */
+export function persistEnv(env: string): void {
+  try {
+    const value = env?.trim() || ''
+    if (!value) sessionStorage.removeItem(ENV_KEY)
+    else sessionStorage.setItem(ENV_KEY, value)
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+/**
+ * 解析环境：地址栏显式带了 env（含空）时以地址栏为准，否则用记住的值。
+ */
+export function resolveEnv(query: LocationQuery): string {
+  if (Object.prototype.hasOwnProperty.call(query, 'env')) {
+    return typeof query.env === 'string' ? query.env.trim() : ''
+  }
+  return readStoredEnv()
+}
+
+/**
  * 解析服务名：URL `service` > sessionStorage。
  */
 export function resolveService(query: LocationQuery): string {
@@ -217,6 +252,8 @@ export function buildNavLocation(path: string): RouteLocationRaw {
     const service = readStoredService()
     if (service) patch.service = service
   }
+  const env = readStoredEnv()
+  if (env) patch.env = env
   const query = mergeQuery({}, patch)
   return Object.keys(query).length ? { path, query } : path
 }

@@ -231,6 +231,7 @@ import {
 import {
   mergeQuery,
   persistWindow,
+  resolveEnv,
   resolveWindow,
   windowHours,
   windowQueryPatch,
@@ -538,7 +539,7 @@ const goTrace = (
 
 const loadServices = async () => {
   try {
-    services.value = await ApiService.getServiceNames()
+    services.value = await ApiService.getServiceNames(resolveEnv(route.query))
   } catch {
     services.value = []
   }
@@ -551,7 +552,8 @@ const load = async () => {
     summary.value = await ApiService.getMessagingSummary(
       observationWindow.value,
       selectedService.value || undefined,
-      50
+      50,
+      resolveEnv(route.query)
     )
   } catch {
     summary.value = null
@@ -578,6 +580,15 @@ onMounted(async () => {
   await loadServices()
   await load()
 })
+
+watch(
+  () => resolveEnv(route.query),
+  () => {
+    if (route.path !== '/messaging') return
+    void loadServices()
+    void load()
+  }
+)
 
 watch(
   () => [route.query.destination, route.query.operation],

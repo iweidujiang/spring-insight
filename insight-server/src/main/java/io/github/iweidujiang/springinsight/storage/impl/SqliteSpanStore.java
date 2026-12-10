@@ -3,6 +3,7 @@ package io.github.iweidujiang.springinsight.storage.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
@@ -20,9 +21,11 @@ import java.sql.Statement;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -79,7 +82,8 @@ public class SqliteSpanStore implements SpanStore {
                       component TEXT,
                       duration_ms INTEGER NOT NULL DEFAULT 0,
                       remote_service TEXT,
-                      messaging_operation TEXT
+                      messaging_operation TEXT,
+                      env TEXT
                     )
                     """);
             addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN error INTEGER NOT NULL DEFAULT 0");
@@ -87,6 +91,7 @@ public class SqliteSpanStore implements SpanStore {
             addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0");
             addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN remote_service TEXT");
             addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN messaging_operation TEXT");
+            addColumnIfMissing(st, "ALTER TABLE spans ADD COLUMN env TEXT");
             st.execute("CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans(trace_id)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_spans_start ON spans(start_time)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_spans_service ON spans(service_name)");
@@ -104,6 +109,16 @@ public class SqliteSpanStore implements SpanStore {
                         """);
             } catch (SQLException e) {
                 log.debug("[存储] sqlite 回填 remote_service 跳过: {}", e.getMessage());
+            }
+            try {
+                st.execute("""
+                        UPDATE spans
+                        SET env = json_extract(payload, '$.tags."insight.env"')
+                        WHERE (env IS NULL OR env = '')
+                          AND json_extract(payload, '$.tags."insight.env"') IS NOT NULL
+                        """);
+            } catch (SQLException e) {
+                log.debug("[存储] sqlite 回填 env 跳过: {}", e.getMessage());
             }
         }
     }
@@ -138,8 +153,8 @@ public class SqliteSpanStore implements SpanStore {
                 connection.setAutoCommit(false);
                 String sql = """
                         INSERT INTO spans(trace_id, span_id, service_name, start_time, payload, error, component,
-                                          duration_ms, remote_service, messaging_operation)
-                        VALUES (?,?,?,?,?,?,?,?,?,?)
+                                          duration_ms, remote_service, messaging_operation, env)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?)
                         """;
                 try (PreparedStatement ps = connection.prepareStatement(sql)) {
                     for (TraceSpan span : spans) {
@@ -158,6 +173,8 @@ public class SqliteSpanStore implements SpanStore {
                         ps.setString(9, blankToNull(copy.getRemoteService()));
                         String msgOp = DependencyEdgeCalculator.messagingOperation(copy);
                         ps.setString(10, msgOp.isEmpty() ? null : msgOp);
+                        String env = SpanEnv.of(copy);
+                        ps.setString(11, env.isEmpty() ? null : env);
                         ps.addBatch();
                         added++;
                     }
@@ -292,14 +309,17 @@ public class SqliteSpanStore implements SpanStore {
 
     @Override
     public List<ServiceAggregate> aggregateSnapshot(long sinceEpoch, String service) {
-        return aggregateSnapshot(Math.max(0L, sinceEpoch), 0L, service);
+        return aggregateSnapshot(Math.max(0L, sinceEpoch), 0L, service, null);
     }
 
     @Override
-    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs, String service) {
+    public List<ServiceAggregate> aggregateSnapshot(long fromInclusiveMs, long toExclusiveMs,
+                                                    String service, String env) {
         String filter = service == null ? "" : service.trim();
+        String wanted = SpanEnv.normalize(env);
         long sinceEpoch = Math.max(0L, fromInclusiveMs);
         String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        String envClause = wanted.isEmpty() ? "" : " AND env = ? ";
         synchronized (lock) {
             Map<String, long[]> stats = new LinkedHashMap<>();
             String summarySql = """
@@ -310,7 +330,7 @@ public class SqliteSpanStore implements SpanStore {
                            COALESCE(MAX(duration_ms), 0)
                     FROM spans
                     WHERE start_time >= ?
-                    """ + upperBound + (filter.isEmpty() ? "" : " AND service_name = ? ") + """
+                    """ + upperBound + (filter.isEmpty() ? "" : " AND service_name = ? ") + envClause + """
                     GROUP BY COALESCE(service_name, '')
                     """;
             try (PreparedStatement ps = connection.prepareStatement(summarySql)) {
@@ -320,7 +340,10 @@ public class SqliteSpanStore implements SpanStore {
                     ps.setLong(idx++, toExclusiveMs);
                 }
                 if (!filter.isEmpty()) {
-                    ps.setString(idx, filter);
+                    ps.setString(idx++, filter);
+                }
+                if (!wanted.isEmpty()) {
+                    ps.setString(idx, wanted);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -341,7 +364,7 @@ public class SqliteSpanStore implements SpanStore {
                     SELECT COALESCE(service_name, ''), duration_ms
                     FROM spans
                     WHERE start_time >= ?
-                    """ + upperBound + (filter.isEmpty() ? "" : " AND service_name = ? ") + """
+                    """ + upperBound + (filter.isEmpty() ? "" : " AND service_name = ? ") + envClause + """
                     ORDER BY 1, duration_ms
                     """;
             try (PreparedStatement ps = connection.prepareStatement(durationSql)) {
@@ -351,7 +374,10 @@ public class SqliteSpanStore implements SpanStore {
                     ps.setLong(idx++, toExclusiveMs);
                 }
                 if (!filter.isEmpty()) {
-                    ps.setString(idx, filter);
+                    ps.setString(idx++, filter);
+                }
+                if (!wanted.isEmpty()) {
+                    ps.setString(idx, wanted);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -383,9 +409,11 @@ public class SqliteSpanStore implements SpanStore {
     }
 
     @Override
-    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs) {
+    public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs, String env) {
         long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String wanted = SpanEnv.normalize(env);
         String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        String envClause = wanted.isEmpty() ? "" : " AND env = ? ";
         synchronized (lock) {
             String sql = """
                     SELECT COALESCE(service_name, ''),
@@ -398,7 +426,7 @@ public class SqliteSpanStore implements SpanStore {
                     FROM spans
                     WHERE remote_service IS NOT NULL AND remote_service != ''
                       AND start_time >= ?
-                    """ + upperBound + """
+                    """ + upperBound + envClause + """
                     GROUP BY COALESCE(service_name, ''), COALESCE(remote_service, '')
                     """;
             List<DependencyEdgeAggregate> out = new ArrayList<>();
@@ -406,7 +434,10 @@ public class SqliteSpanStore implements SpanStore {
                 int idx = 1;
                 ps.setLong(idx++, sinceEpoch);
                 if (toExclusiveMs > 0L) {
-                    ps.setLong(idx, toExclusiveMs);
+                    ps.setLong(idx++, toExclusiveMs);
+                }
+                if (!wanted.isEmpty()) {
+                    ps.setString(idx, wanted);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -432,14 +463,16 @@ public class SqliteSpanStore implements SpanStore {
     }
 
     @Override
-    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs) {
+    public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs, String env) {
         long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String wanted = SpanEnv.normalize(env);
         String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        String envClause = wanted.isEmpty() ? "" : " AND env = ? ";
         synchronized (lock) {
             String sql = """
                     SELECT payload FROM spans
                     WHERE error != 0 AND start_time >= ?
-                    """ + upperBound + """
+                    """ + upperBound + envClause + """
                     ORDER BY start_time ASC, id ASC
                     """;
             List<TraceSpan> out = new ArrayList<>();
@@ -447,7 +480,10 @@ public class SqliteSpanStore implements SpanStore {
                 int idx = 1;
                 ps.setLong(idx++, sinceEpoch);
                 if (toExclusiveMs > 0L) {
-                    ps.setLong(idx, toExclusiveMs);
+                    ps.setLong(idx++, toExclusiveMs);
+                }
+                if (!wanted.isEmpty()) {
+                    ps.setString(idx, wanted);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -462,31 +498,59 @@ public class SqliteSpanStore implements SpanStore {
     }
 
     @Override
+    public List<String> listEnvironments() {
+        synchronized (lock) {
+            List<String> out = new ArrayList<>();
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery(
+                         "SELECT DISTINCT env FROM spans WHERE env IS NOT NULL AND env != '' ORDER BY env")) {
+                while (rs.next()) {
+                    String env = rs.getString(1);
+                    if (env != null && !env.isBlank()) {
+                        out.add(env);
+                    }
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 读取环境名失败: " + e.getMessage(), e);
+            }
+            return out;
+        }
+    }
+
+    @Override
     public List<TraceSummary> listTraces(long sinceEpoch, String service, String status, String query,
-                                          long minDurationMs, String pathPrefix, int offset, int limit, String sort) {
+                                          long minDurationMs, String pathPrefix, int offset, int limit,
+                                          String sort, String env) {
+        String wanted = SpanEnv.normalize(env);
         if (needsPayloadFilter(query, pathPrefix)) {
+            List<TraceSpan> all = snapshot();
+            List<TraceSummary> collected = TraceSummaryCalculator.collect(
+                    all, sinceEpoch, service, status, query, minDurationMs, pathPrefix);
             return TraceSummaryCalculator.page(
-                    TraceSummaryCalculator.collect(snapshot(), sinceEpoch, service, status, query, minDurationMs, pathPrefix),
-                    offset, limit, sort);
+                    keepTracesInEnv(collected, all, sinceEpoch, wanted), offset, limit, sort);
         }
         synchronized (lock) {
-            List<TraceSummary> page = queryTracePage(sinceEpoch, service, status, minDurationMs, offset, limit, sort);
+            List<TraceSummary> page = queryTracePage(
+                    sinceEpoch, service, status, minDurationMs, offset, limit, sort, wanted);
             return enrichRoots(page);
         }
     }
 
     @Override
     public long countTraces(long sinceEpoch, String service, String status, String query,
-                            long minDurationMs, String pathPrefix) {
+                            long minDurationMs, String pathPrefix, String env) {
+        String wanted = SpanEnv.normalize(env);
         if (needsPayloadFilter(query, pathPrefix)) {
-            return TraceSummaryCalculator.collect(
-                    snapshot(), sinceEpoch, service, status, query, minDurationMs, pathPrefix).size();
+            List<TraceSpan> all = snapshot();
+            List<TraceSummary> collected = TraceSummaryCalculator.collect(
+                    all, sinceEpoch, service, status, query, minDurationMs, pathPrefix);
+            return keepTracesInEnv(collected, all, sinceEpoch, wanted).size();
         }
         synchronized (lock) {
             String filter = service == null ? "" : service.trim();
-            String sql = "SELECT COUNT(*) FROM (" + groupedTraceSql(filter, status) + ") grouped";
+            String sql = "SELECT COUNT(*) FROM (" + groupedTraceSql(filter, status, wanted) + ") grouped";
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                bindTraceFilter(ps, sinceEpoch, minDurationMs, filter);
+                bindTraceFilter(ps, sinceEpoch, minDurationMs, filter, wanted);
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? rs.getLong(1) : 0L;
                 }
@@ -497,15 +561,16 @@ public class SqliteSpanStore implements SpanStore {
     }
 
     private List<TraceSummary> queryTracePage(long sinceEpoch, String service, String status,
-                                               long minDurationMs, int offset, int limit, String sort) {
+                                               long minDurationMs, int offset, int limit, String sort, String env) {
         String filter = service == null ? "" : service.trim();
+        String wanted = SpanEnv.normalize(env);
         int off = Math.max(0, offset);
         int lim = Math.min(2000, Math.max(1, limit));
         String sql = "SELECT trace_id, start_time, duration_ms, span_count, service_count, has_error FROM ("
-                + groupedTraceSql(filter, status) + ") grouped ORDER BY " + orderBy(sort) + " LIMIT ? OFFSET ?";
+                + groupedTraceSql(filter, status, wanted) + ") grouped ORDER BY " + orderBy(sort) + " LIMIT ? OFFSET ?";
         List<TraceSummary> rows = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            int next = bindTraceFilter(ps, sinceEpoch, minDurationMs, filter);
+            int next = bindTraceFilter(ps, sinceEpoch, minDurationMs, filter, wanted);
             ps.setInt(next, lim);
             ps.setInt(next + 1, off);
             try (ResultSet rs = ps.executeQuery()) {
@@ -532,7 +597,7 @@ public class SqliteSpanStore implements SpanStore {
     /**
      * 分组子查询。外层可再套排序、分页或计数。
      */
-    private static String groupedTraceSql(String service, String status) {
+    private static String groupedTraceSql(String service, String status, String env) {
         String serviceClause = service == null || service.isEmpty()
                 ? ""
                 : " AND SUM(CASE WHEN service_name = ? OR json_extract(payload, '$.remoteService') = ? THEN 1 ELSE 0 END) > 0 ";
@@ -541,6 +606,9 @@ public class SqliteSpanStore implements SpanStore {
             case "ok" -> " AND MAX(error) = 0 ";
             default -> "";
         };
+        String envClause = env == null || env.isEmpty()
+                ? ""
+                : " AND SUM(CASE WHEN env = ? THEN 1 ELSE 0 END) > 0 ";
         return """
                 SELECT trace_id,
                        MIN(start_time) AS start_time,
@@ -552,19 +620,54 @@ public class SqliteSpanStore implements SpanStore {
                 WHERE start_time >= ?
                 GROUP BY trace_id
                 HAVING (MAX(start_time + duration_ms) - MIN(start_time)) >= ?
-                """ + serviceClause + statusClause;
+                """ + serviceClause + statusClause + envClause;
     }
 
-    private static int bindTraceFilter(PreparedStatement ps, long sinceEpoch, long minDurationMs, String service)
-            throws SQLException {
+    private static int bindTraceFilter(PreparedStatement ps, long sinceEpoch, long minDurationMs,
+                                       String service, String env) throws SQLException {
         ps.setLong(1, Math.max(0L, sinceEpoch));
         ps.setLong(2, Math.max(0L, minDurationMs));
+        int next = 3;
         if (service != null && !service.isEmpty()) {
-            ps.setString(3, service);
-            ps.setString(4, service);
-            return 5;
+            ps.setString(next++, service);
+            ps.setString(next++, service);
         }
-        return 3;
+        if (env != null && !env.isEmpty()) {
+            ps.setString(next++, env);
+        }
+        return next;
+    }
+
+    /**
+     * 指定环境时只保留该环境出现过的链路；摘要数字仍是整条链路。
+     */
+    private static List<TraceSummary> keepTracesInEnv(List<TraceSummary> rows, List<TraceSpan> spans,
+                                                      long sinceEpoch, String env) {
+        if (env == null || env.isEmpty() || rows == null || rows.isEmpty()) {
+            return rows;
+        }
+        long since = Math.max(0L, sinceEpoch);
+        Set<String> ids = new HashSet<>();
+        if (spans != null) {
+            for (TraceSpan span : spans) {
+                if (span == null || span.getTraceId() == null || span.getStartTime() == null) {
+                    continue;
+                }
+                if (span.getStartTime() < since) {
+                    continue;
+                }
+                if (env.equals(SpanEnv.of(span))) {
+                    ids.add(span.getTraceId());
+                }
+            }
+        }
+        List<TraceSummary> out = new ArrayList<>();
+        for (TraceSummary row : rows) {
+            if (row != null && ids.contains(row.traceId())) {
+                out.add(row);
+            }
+        }
+        return out;
     }
 
     private static String orderBy(String sort) {

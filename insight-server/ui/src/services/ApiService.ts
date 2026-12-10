@@ -17,6 +17,12 @@ export function asObservationWindow(input: HoursOrWindow | undefined, fallback =
 /**
  * 把观测窗写入查询串（绝对用 from/to，否则 hours）。
  */
+/** 环境名非空时写入查询串。 */
+export function appendEnvParam(qs: URLSearchParams, env?: string | null): void {
+  const value = (env || '').trim()
+  if (value) qs.set('env', value)
+}
+
 export function appendWindowParams(qs: URLSearchParams, input: HoursOrWindow | undefined, fallback = 24): void {
   const w = asObservationWindow(input, fallback)
   if (w.kind === 'absolute') {
@@ -204,27 +210,40 @@ function normalizeLatencyRow(raw: any) {
 }
 
 export class ApiService {
-  static async getServiceNames(): Promise<string[]> {
-    return requestWithDefault<string[]>('/services', [])
+  static async getServiceNames(env?: string | null): Promise<string[]> {
+    const qs = new URLSearchParams()
+    appendEnvParam(qs, env)
+    const suffix = qs.toString()
+    return requestWithDefault<string[]>(`/services${suffix ? `?${suffix}` : ''}`, [])
   }
 
-  static async getServiceDependencies(hours: HoursOrWindow = 24): Promise<any[]> {
+  static async listEnvironments(): Promise<string[]> {
+    const rows = await requestWithDefault<unknown[]>('/envs', [])
+    return (Array.isArray(rows) ? rows : [])
+      .map((item) => String(item || '').trim())
+      .filter(Boolean)
+  }
+
+  static async getServiceDependencies(hours: HoursOrWindow = 24, env?: string | null): Promise<any[]> {
     const qs = new URLSearchParams()
     appendWindowParams(qs, hours, 24)
+    appendEnvParam(qs, env)
     const rows = await request<any[]>(`/dependencies?${qs.toString()}`)
     return (Array.isArray(rows) ? rows : []).map(normalizeDependency)
   }
 
-  static async getServiceStats(hours: HoursOrWindow = 0): Promise<any[]> {
+  static async getServiceStats(hours: HoursOrWindow = 0, env?: string | null): Promise<any[]> {
     const qs = new URLSearchParams()
     appendWindowParams(qs, hours, 0)
+    appendEnvParam(qs, env)
     const rows = await requestWithDefault<any[]>(`/services/stats?${qs.toString()}`, [])
     return rows.map(normalizeServiceStat)
   }
 
-  static async getServiceLatency(hours: HoursOrWindow = 24, limit: number = 20): Promise<any[]> {
+  static async getServiceLatency(hours: HoursOrWindow = 24, limit: number = 20, env?: string | null): Promise<any[]> {
     const qs = new URLSearchParams({ limit: String(limit) })
     appendWindowParams(qs, hours, 24)
+    appendEnvParam(qs, env)
     const rows = await requestWithDefault<any[]>(`/services/latency?${qs.toString()}`, [])
     return rows.map(normalizeLatencyRow)
   }
@@ -393,7 +412,7 @@ export class ApiService {
    *
    * @param hours 时间窗小时或观测窗
    */
-  static async getServiceHealth(hours: HoursOrWindow = 1): Promise<Array<{
+  static async getServiceHealth(hours: HoursOrWindow = 1, env?: string | null): Promise<Array<{
     service: string
     score: number
     level: string
@@ -403,7 +422,9 @@ export class ApiService {
   }>> {
     const w = asObservationWindow(hours, 1)
     const h = w.kind === 'rolling' ? w.hours : Math.max(1, Math.ceil((Date.now() - w.fromMs) / 3_600_000))
-    const rows = await request<any[]>(`/services/health?hours=${h}`)
+    const qs = new URLSearchParams({ hours: String(h) })
+    appendEnvParam(qs, env)
+    const rows = await request<any[]>(`/services/health?${qs.toString()}`)
     if (!Array.isArray(rows)) {
       return []
     }
@@ -583,7 +604,8 @@ export class ApiService {
   static async getJdbcSummary(
     hours: HoursOrWindow = 24,
     service?: string,
-    recentLimit: number = 50
+    recentLimit: number = 50,
+    env?: string | null
   ): Promise<{
     hours: number
     serviceName: string
@@ -639,6 +661,7 @@ export class ApiService {
       recentLimit: String(recentLimit)
     })
     appendWindowParams(qs, w, 24)
+    appendEnvParam(qs, env)
     if (service && service.trim()) qs.set('service', service.trim())
     const raw = await request<any>(`/jdbc/summary?${qs.toString()}`)
     const k = raw?.kpis ?? {}
@@ -710,7 +733,8 @@ export class ApiService {
   static async getRedisSummary(
     hours: HoursOrWindow = 24,
     service?: string,
-    recentLimit: number = 50
+    recentLimit: number = 50,
+    env?: string | null
   ): Promise<{
     hours: number
     serviceName: string
@@ -764,6 +788,7 @@ export class ApiService {
       recentLimit: String(recentLimit)
     })
     appendWindowParams(qs, hours, 24)
+    appendEnvParam(qs, env)
     if (service && service.trim()) qs.set('service', service.trim())
     const raw = await request<any>(`/redis/summary?${qs.toString()}`)
     const k = raw?.kpis ?? {}
@@ -833,7 +858,8 @@ export class ApiService {
   static async getMessagingSummary(
     hours: HoursOrWindow = 24,
     service?: string,
-    recentLimit: number = 50
+    recentLimit: number = 50,
+    env?: string | null
   ): Promise<{
     hours: number
     serviceName: string
@@ -890,6 +916,7 @@ export class ApiService {
       recentLimit: String(recentLimit)
     })
     appendWindowParams(qs, hours, 24)
+    appendEnvParam(qs, env)
     if (service && service.trim()) qs.set('service', service.trim())
     const raw = await request<any>(`/messaging/summary?${qs.toString()}`)
     const k = raw?.kpis ?? {}
@@ -962,15 +989,16 @@ export class ApiService {
     }
   }
 
-  static async getErrorAnalysis(hours: HoursOrWindow = 24): Promise<any[]> {
+  static async getErrorAnalysis(hours: HoursOrWindow = 24, env?: string | null): Promise<any[]> {
     const qs = new URLSearchParams()
     appendWindowParams(qs, hours, 24)
+    appendEnvParam(qs, env)
     const rows = await requestWithDefault<any[]>(`/errors/analysis?${qs.toString()}`, [])
     return rows.map(normalizeErrorRow)
   }
 
   /** 错误分类增强：状态码 / 异常类 / 服务级 */
-  static async getErrorBreakdown(hours: HoursOrWindow = 24): Promise<{
+  static async getErrorBreakdown(hours: HoursOrWindow = 24, env?: string | null): Promise<{
     hours: number
     totalErrorSpans: number
     byService: any[]
@@ -980,6 +1008,7 @@ export class ApiService {
   }> {
     const qs = new URLSearchParams()
     appendWindowParams(qs, hours, 24)
+    appendEnvParam(qs, env)
     const raw = await requestWithDefault<any>(`/errors/breakdown?${qs.toString()}`, {})
     const normalizeBucket = (row: any) => ({
       category: row.category ?? '',
@@ -1056,6 +1085,7 @@ export class ApiService {
     q?: string
     minDurationMs?: number
     pathPrefix?: string
+    env?: string | null
   } = {}): Promise<any[]> {
     const qs = new URLSearchParams()
     appendWindowParams(qs, params.window ?? params.hours, 24)
@@ -1069,6 +1099,7 @@ export class ApiService {
     if (params.pathPrefix && params.pathPrefix.trim()) {
       qs.set('pathPrefix', params.pathPrefix.trim())
     }
+    appendEnvParam(qs, params.env)
     return requestWithDefault<any[]>(`/traces/recent?${qs.toString()}`, [])
   }
 

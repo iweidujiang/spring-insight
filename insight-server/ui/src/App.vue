@@ -41,6 +41,19 @@
     <div class="si-workspace">
       <header class="si-topbar">
         <div class="si-topbar__end">
+          <label class="si-env" title="按链路上报的环境筛选。没带环境名的数据只在「全部」里">
+            <span class="si-env__label">环境</span>
+            <el-select
+              :model-value="selectedEnv"
+              size="small"
+              class="si-env__select"
+              aria-label="环境"
+              @change="onEnvChange"
+            >
+              <el-option label="全部" value="" />
+              <el-option v-for="name in envOptions" :key="name" :label="name" :value="name" />
+            </el-select>
+          </label>
           <ThemeToggle />
           <NotificationComponent />
           <div v-if="showUserMenu" class="si-user">
@@ -91,11 +104,37 @@ import InsightMark from './components/InsightMark.vue'
 import NotificationComponent from './components/NotificationComponent.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
 import { fetchAuthStatus, getUiToken, getUiUsername, logout } from './services/AuthService'
-import { buildNavLocation } from './utils/insightQuery'
+import { buildNavLocation, mergeQuery, persistEnv, resolveEnv } from './utils/insightQuery'
+import { ApiService } from './services/ApiService'
 
 const route = useRoute()
 const router = useRouter()
 const navOpen = ref(false)
+const reportedEnvs = ref<string[]>([])
+const selectedEnv = computed(() => (isLoginRoute.value ? '' : resolveEnv(route.query)))
+const envOptions = computed(() => {
+  const names = new Set(reportedEnvs.value)
+  if (selectedEnv.value) names.add(selectedEnv.value)
+  return [...names].sort((a, b) => a.localeCompare(b))
+})
+
+async function refreshEnvironments() {
+  if (isLoginRoute.value) return
+  try {
+    reportedEnvs.value = await ApiService.listEnvironments()
+  } catch {
+    reportedEnvs.value = []
+  }
+}
+
+function onEnvChange(value: string) {
+  const env = String(value || '').trim()
+  persistEnv(env)
+  void router.replace({
+    path: route.path,
+    query: mergeQuery(route.query, { env: env || null })
+  })
+}
 
 const isLoginRoute = computed(() => route.path === '/login')
 /** Server 是否开启控制台登录 */
@@ -184,6 +223,7 @@ const onStorage = (event: StorageEvent) => {
 onMounted(() => {
   window.addEventListener('storage', onStorage)
   refreshAuthAndUser()
+  refreshEnvironments()
 })
 
 onUnmounted(() => {
@@ -195,6 +235,7 @@ watch(
   () => {
     navOpen.value = false
     refreshAuthAndUser()
+    refreshEnvironments()
   },
   { immediate: true }
 )

@@ -16,6 +16,7 @@ import org.springframework.boot.info.BuildProperties;
 import org.springframework.core.env.Environment;
 import io.github.iweidujiang.springinsight.server.topology.TopologyDiffService;
 import io.github.iweidujiang.springinsight.storage.QueryWindow;
+import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.SnapshotQueryTooLargeException;
 import io.github.iweidujiang.springinsight.storage.service.TraceContextExportService;
 import io.github.iweidujiang.springinsight.storage.service.TraceSpanPersistenceService;
@@ -96,12 +97,23 @@ public class CollectorApiController {
     }
 
     /**
-     * 获取服务列表
+     * 已上报的环境名，供顶栏筛选。
      */
-    @GetMapping("/services")
-    public ResponseEntity<?> getServices() {
+    @GetMapping("/envs")
+    public ResponseEntity<?> listEnvironments() {
         try {
-            List<String> services = traceSpanPersistenceService.getAllServiceNames();
+            return ResponseEntity.ok(traceSpanPersistenceService.listEnvironments());
+        } catch (Exception e) {
+            rethrowIfSnapshotBudgetExceeded(e);
+            log.error("获取环境列表失败", e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    @GetMapping("/services")
+    public ResponseEntity<?> getServices(@RequestParam(value = "env", required = false) String env) {
+        try {
+            List<String> services = traceSpanPersistenceService.getAllServiceNames(cleanEnv(env));
             return ResponseEntity.ok(services);
         } catch (Exception e) {
             rethrowIfSnapshotBudgetExceeded(e);
@@ -125,26 +137,28 @@ public class CollectorApiController {
             @RequestParam(value = "status", defaultValue = "all") String status,
             @RequestParam(value = "q", required = false) String q,
             @RequestParam(value = "minDurationMs", defaultValue = "0") long minDurationMs,
-            @RequestParam(value = "pathPrefix", required = false) String pathPrefix) {
+            @RequestParam(value = "pathPrefix", required = false) String pathPrefix,
+            @RequestParam(value = "env", required = false) String env) {
 
         try {
             QueryWindow window = QueryWindow.resolve(hours, from, to);
+            String wanted = cleanEnv(env);
             if (offset == null) {
                 int max = limit == null ? 100 : Math.min(2000, Math.max(1, limit));
                 var traces = traceSpanPersistenceService.getRecentTraceSummaries(
-                        window, max, service, status, q, minDurationMs, pathPrefix);
+                        window, max, service, status, q, minDurationMs, pathPrefix, wanted);
                 return ResponseEntity.ok(traces);
             }
             int pageSize = limit == null ? 50 : Math.min(2000, Math.max(1, limit));
             int off = Math.max(0, offset);
             long since = window.fromInclusiveMs();
-            var data = spanStore.listTraces(since, service, status, q, minDurationMs, pathPrefix, off, pageSize, sort);
+            var data = spanStore.listTraces(since, service, status, q, minDurationMs, pathPrefix, off, pageSize, sort, wanted);
             if (window.toExclusiveMs() > 0L) {
                 data = data.stream()
                         .filter(row -> window.contains(row.startTime()))
                         .toList();
             }
-            long total = spanStore.countTraces(since, service, status, q, minDurationMs, pathPrefix);
+            long total = spanStore.countTraces(since, service, status, q, minDurationMs, pathPrefix, wanted);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("data", data);
             body.put("total", total);
@@ -165,11 +179,12 @@ public class CollectorApiController {
     public ResponseEntity<?> getDependencies(
             @RequestParam(value = "hours", defaultValue = "24") int hours,
             @RequestParam(value = "from", required = false) Long from,
-            @RequestParam(value = "to", required = false) Long to) {
+            @RequestParam(value = "to", required = false) Long to,
+            @RequestParam(value = "env", required = false) String env) {
 
         try {
             var dependencies = traceSpanPersistenceService.getServiceDependencies(
-                    QueryWindow.resolve(hours, from, to));
+                    QueryWindow.resolve(hours, from, to), cleanEnv(env));
             log.debug("[UI接口] 服务依赖条数={}", dependencies.size());
             return ResponseEntity.ok(dependencies);
         } catch (Exception e) {
@@ -191,8 +206,9 @@ public class CollectorApiController {
     public ResponseEntity<?> getTopology(
             @RequestParam(value = "hours", defaultValue = "24") int hours,
             @RequestParam(value = "from", required = false) Long from,
-            @RequestParam(value = "to", required = false) Long to) {
-        return getDependencies(hours, from, to);
+            @RequestParam(value = "to", required = false) Long to,
+            @RequestParam(value = "env", required = false) String env) {
+        return getDependencies(hours, from, to, env);
     }
 
     /**
@@ -222,10 +238,11 @@ public class CollectorApiController {
     public ResponseEntity<?> getServiceStats(
             @RequestParam(value = "hours", defaultValue = "0") int hours,
             @RequestParam(value = "from", required = false) Long from,
-            @RequestParam(value = "to", required = false) Long to) {
+            @RequestParam(value = "to", required = false) Long to,
+            @RequestParam(value = "env", required = false) String env) {
         try {
             var stats = traceSpanPersistenceService.getSpanCountByService(
-                    QueryWindow.resolve(hours, from, to));
+                    QueryWindow.resolve(hours, from, to), cleanEnv(env));
             return ResponseEntity.ok(stats);
         } catch (Exception e) {
             rethrowIfSnapshotBudgetExceeded(e);
@@ -264,10 +281,11 @@ public class CollectorApiController {
             @RequestParam(value = "hours", defaultValue = "24") int hours,
             @RequestParam(value = "from", required = false) Long from,
             @RequestParam(value = "to", required = false) Long to,
-            @RequestParam(value = "limit", defaultValue = "20") int limit) {
+            @RequestParam(value = "limit", defaultValue = "20") int limit,
+            @RequestParam(value = "env", required = false) String env) {
         try {
             var rows = traceSpanPersistenceService.getServiceLatencySummaries(
-                    QueryWindow.resolve(hours, from, to), limit);
+                    QueryWindow.resolve(hours, from, to), limit, cleanEnv(env));
             return ResponseEntity.ok(servicePresenceService.attachPresence(attachAnomalyMarks(rows)));
         } catch (Exception e) {
             rethrowIfSnapshotBudgetExceeded(e);
@@ -352,11 +370,12 @@ public class CollectorApiController {
     public ResponseEntity<?> getErrorAnalysis(
             @RequestParam(value = "hours", defaultValue = "24") int hours,
             @RequestParam(value = "from", required = false) Long from,
-            @RequestParam(value = "to", required = false) Long to) {
+            @RequestParam(value = "to", required = false) Long to,
+            @RequestParam(value = "env", required = false) String env) {
 
         try {
             var errors = traceSpanPersistenceService.findHighErrorServices(
-                    QueryWindow.resolve(hours, from, to));
+                    QueryWindow.resolve(hours, from, to), cleanEnv(env));
             return ResponseEntity.ok(errors);
         } catch (Exception e) {
             rethrowIfSnapshotBudgetExceeded(e);
@@ -379,10 +398,11 @@ public class CollectorApiController {
             @RequestParam(value = "from", required = false) Long from,
             @RequestParam(value = "to", required = false) Long to,
             @RequestParam(value = "service", required = false) String service,
-            @RequestParam(value = "recentLimit", defaultValue = "50") int recentLimit) {
+            @RequestParam(value = "recentLimit", defaultValue = "50") int recentLimit,
+            @RequestParam(value = "env", required = false) String env) {
         try {
             return ResponseEntity.ok(traceSpanPersistenceService.getJdbcSummary(
-                    QueryWindow.resolve(hours, from, to), service, recentLimit));
+                    QueryWindow.resolve(hours, from, to), service, recentLimit, cleanEnv(env)));
         } catch (Exception e) {
             rethrowIfSnapshotBudgetExceeded(e);
             log.error("获取 JDBC 汇总失败", e);
@@ -404,10 +424,11 @@ public class CollectorApiController {
             @RequestParam(value = "from", required = false) Long from,
             @RequestParam(value = "to", required = false) Long to,
             @RequestParam(value = "service", required = false) String service,
-            @RequestParam(value = "recentLimit", defaultValue = "50") int recentLimit) {
+            @RequestParam(value = "recentLimit", defaultValue = "50") int recentLimit,
+            @RequestParam(value = "env", required = false) String env) {
         try {
             return ResponseEntity.ok(traceSpanPersistenceService.getRedisSummary(
-                    QueryWindow.resolve(hours, from, to), service, recentLimit));
+                    QueryWindow.resolve(hours, from, to), service, recentLimit, cleanEnv(env)));
         } catch (Exception e) {
             rethrowIfSnapshotBudgetExceeded(e);
             log.error("获取 Redis 汇总失败", e);
@@ -429,10 +450,11 @@ public class CollectorApiController {
             @RequestParam(value = "from", required = false) Long from,
             @RequestParam(value = "to", required = false) Long to,
             @RequestParam(value = "service", required = false) String service,
-            @RequestParam(value = "recentLimit", defaultValue = "50") int recentLimit) {
+            @RequestParam(value = "recentLimit", defaultValue = "50") int recentLimit,
+            @RequestParam(value = "env", required = false) String env) {
         try {
             return ResponseEntity.ok(traceSpanPersistenceService.getMessagingSummary(
-                    QueryWindow.resolve(hours, from, to), service, recentLimit));
+                    QueryWindow.resolve(hours, from, to), service, recentLimit, cleanEnv(env)));
         } catch (Exception e) {
             rethrowIfSnapshotBudgetExceeded(e);
             log.error("获取消息汇总失败", e);
@@ -450,10 +472,11 @@ public class CollectorApiController {
     public ResponseEntity<?> getErrorBreakdown(
             @RequestParam(value = "hours", defaultValue = "24") int hours,
             @RequestParam(value = "from", required = false) Long from,
-            @RequestParam(value = "to", required = false) Long to) {
+            @RequestParam(value = "to", required = false) Long to,
+            @RequestParam(value = "env", required = false) String env) {
         try {
             return ResponseEntity.ok(traceSpanPersistenceService.findErrorBreakdown(
-                    QueryWindow.resolve(hours, from, to)));
+                    QueryWindow.resolve(hours, from, to), cleanEnv(env)));
         } catch (Exception e) {
             rethrowIfSnapshotBudgetExceeded(e);
             log.error("获取错误分类失败", e);
@@ -592,6 +615,15 @@ public class CollectorApiController {
      *
      * @param e 捕获的异常
      */
+    /**
+     * @param env 请求里的环境名
+     * @return 空白时 null，表示不筛选
+     */
+    private static String cleanEnv(String env) {
+        String normalized = SpanEnv.normalize(env);
+        return normalized.isEmpty() ? null : normalized;
+    }
+
     private static void rethrowIfSnapshotBudgetExceeded(Exception e) {
         if (e instanceof SnapshotQueryTooLargeException tooLarge) {
             throw tooLarge;
