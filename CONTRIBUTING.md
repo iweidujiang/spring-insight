@@ -75,7 +75,7 @@ npm run smoke
    - 如何自测（命令或控制台路径 + 预期）
    - 是否需要升 Agent 版本 / 改配置默认值
 4. 保持 CI 通过：`mvn verify`；动到 UI 时确保 `insight-server/ui` 可 `npm run build`。
-5. 面向用户的行为变化请同步 `CHANGELOG.md` 的 `[Unreleased]`（写能力，不写类名 / 内部路径）。
+5. 面向用户的行为变化请同步 `CHANGELOG.md` 的 `[Unreleased]`（写能力，不写类名 / 内部路径）。发版前在仓库根目录执行 `node scripts/check-release.mjs`，核对徽章、镜像标签和更新说明是否还指着已发版本。
 6. 不要在公开文案或 commit 里堆内部计划编号。
 
 提交信息建议：
