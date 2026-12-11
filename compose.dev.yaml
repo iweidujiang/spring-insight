@@ -9,6 +9,7 @@
 #
 # 默认 sqlite（推荐）。换存储：$env:INSIGHT_STORAGE_MODE="sqlite"|"file"|"memory"；换模式不迁移数据
 # 控制台登录默认开启（admin / 1）。关闭：$env:INSIGHT_UI_AUTH_ENABLED="false"
+# 只读账号默认也开着（viewer / 1），只能看不能改。关掉：$env:INSIGHT_VIEWER_ENABLED="false" 后重新 up
 
 name: spring-insight-dev
 
@@ -33,10 +34,10 @@ services:
       SPRING_INSIGHT_SERVER_SECURITY_UI_AUTH_ENABLED: ${INSIGHT_UI_AUTH_ENABLED:-true}
       SPRING_INSIGHT_SERVER_SECURITY_UI_USERNAME: ${INSIGHT_UI_USERNAME:-admin}
       SPRING_INSIGHT_SERVER_SECURITY_UI_PASSWORD: ${INSIGHT_UI_PASSWORD:-1}
-      # 只读账号默认关。打开：INSIGHT_VIEWER_ENABLED=true 且填写另一套用户名密码
-      SPRING_INSIGHT_SERVER_SECURITY_VIEWER_ENABLED: ${INSIGHT_VIEWER_ENABLED:-false}
+      # 本地开发默认开着只读账号，方便在页面上切换着看。官方 compose / jar 默认关。
+      SPRING_INSIGHT_SERVER_SECURITY_VIEWER_ENABLED: ${INSIGHT_VIEWER_ENABLED:-true}
       SPRING_INSIGHT_SERVER_SECURITY_VIEWER_USERNAME: ${INSIGHT_VIEWER_USERNAME:-viewer}
-      SPRING_INSIGHT_SERVER_SECURITY_VIEWER_PASSWORD: ${INSIGHT_VIEWER_PASSWORD:-}
+      SPRING_INSIGHT_SERVER_SECURITY_VIEWER_PASSWORD: ${INSIGHT_VIEWER_PASSWORD:-1}
       # Windows Docker Desktop 上 DNS 常先解析到 IPv6，容器内 IPv6 路由不可达时
       # Java 连钉钉等外网会报 Network unreachable；默认偏好 IPv4。
       JAVA_OPTS: ${JAVA_OPTS:--Djava.net.preferIPv4Stack=true}
