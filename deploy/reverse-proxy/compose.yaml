@@ -1,0 +1,20 @@
+# 本地确认反向代理：监测中心已在宿主机 9966 时再起这一层。
+#
+#   docker compose up -d
+# 浏览器：https://localhost:8443/
+# 证书是 Caddy 本机临时证书，浏览器会提示不受信任，继续访问即可。
+# 正式域名见仓库 README「放到 HTTPS 后面」。
+
+name: spring-insight-proxy
+
+services:
+  caddy:
+    image: caddy:2
+    container_name: spring-insight-caddy
+    ports:
+      - "8443:443"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    restart: unless-stopped

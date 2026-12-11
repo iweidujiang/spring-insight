@@ -130,6 +130,41 @@ Spring Boot **2.7.x** 请使用 Boot2 坐标（`spring-insight-agent-starter-boo
 
 ---
 
+## 放到 HTTPS 后面
+
+监测中心自己只监听 HTTP `9966`，证书放在前面的 Nginx 或 Caddy 上，不在 Server 里配证书。控制台在网站根路径，反代整站即可，不要挂到子目录。
+
+浏览器打开对外的 `https://你的域名/`。业务服务的 `server-url` 继续写内网地址（例如 `http://insight-server:9966`），上报不必绕到公网。告警消息里的链接要指向对外地址时，在控制台「设置」里把控制台地址写成这个 HTTPS 根地址。
+
+监测中心在代理后面时，加上环境变量 `SERVER_FORWARD_HEADERS_STRATEGY=framework`，让它知道外面是 HTTPS。
+
+### 本机先看一眼
+
+监测中心已经在 `9966` 时，在仓库里执行：
+
+```powershell
+cd deploy\reverse-proxy
+docker compose up -d
+```
+
+浏览器打开 <https://localhost:8443/>。这是 Caddy 的本机临时证书，Edge / Chrome 会提示不受信任，选继续访问即可。页面应和 <http://localhost:9966/> 一样。看完可在该目录执行 `docker compose down`，监测中心不用停。
+
+### Caddy（正式域名）
+
+域名已解析到这台机器，且 80 / 443 对公网开放时，Caddy 会自己申请证书：
+
+```
+insight.example.com {
+	reverse_proxy 127.0.0.1:9966
+}
+```
+
+### Nginx
+
+示例在 `deploy/reverse-proxy/nginx.conf`。把证书路径和域名换成你的，再重载 Nginx。请求体示例放宽到 8m，避免上报或导入排障包被代理截断。
+
+---
+
 ## 核心能力
 
 <img width="2341" height="530" alt="Spring Insight 控制台一览" src="https://github.com/user-attachments/assets/80bbebee-1397-4ebd-abcf-d09d598f0a16" />

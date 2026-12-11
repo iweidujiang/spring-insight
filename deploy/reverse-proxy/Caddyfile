@@ -1,0 +1,10 @@
+# 本机临时 HTTPS，反代到宿主机上的监测中心 9966。
+# 控制台在网站根路径，不要改成子目录。
+{
+	auto_https disable_redirects
+}
+
+localhost {
+	tls internal
+	reverse_proxy host.docker.internal:9966
+}
