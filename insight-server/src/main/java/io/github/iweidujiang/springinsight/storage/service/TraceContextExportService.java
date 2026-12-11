@@ -25,7 +25,6 @@ import java.util.regex.Pattern;
 @Service
 public class TraceContextExportService {
 
-    /** 与 ai-roadmap Context 草案对齐 */
     public static final String SCHEMA_VERSION = "1";
 
     private static final int MAX_ERROR_MESSAGE_CHARS = 300;
@@ -192,6 +191,8 @@ public class TraceContextExportService {
     private Map<String, Object> toSpanRow(TraceSpan s, long dur, boolean error) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("spanId", s.getSpanId() != null ? s.getSpanId() : "");
+        row.put("parentSpanId", s.getParentSpanId() != null ? s.getParentSpanId() : "");
+        row.put("startTime", s.getStartTime() != null ? s.getStartTime() : 0L);
         row.put("service", s.getServiceName() != null ? s.getServiceName() : "");
         row.put("name", s.getOperationName() != null ? s.getOperationName() : "");
         row.put("kind", s.getSpanKind() != null ? s.getSpanKind() : "");

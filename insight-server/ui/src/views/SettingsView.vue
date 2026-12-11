@@ -643,6 +643,34 @@
           <div class="si-settings__actions">
             <article class="si-settings__action">
               <div class="si-settings__action-copy">
+                <h4>导入排障包</h4>
+                <p>
+                  把别的监测中心下载的排障包导入到这台。导入后可以打开那条链路。
+                  {{ storage.troubleshootPackLimit }}
+                </p>
+                <p v-if="importedTraceId" class="si-settings__hint">
+                  <router-link :to="'/traces/' + encodeURIComponent(importedTraceId)">打开这条链路</router-link>
+                </p>
+              </div>
+              <div>
+                <input
+                  ref="packInput"
+                  type="file"
+                  accept=".json,application/json"
+                  class="visually-hidden"
+                  :disabled="readOnly || importingPack"
+                  @change="onPackSelected"
+                />
+                <el-button plain :loading="importingPack" :disabled="readOnly" @click="pickPack">
+                  选择文件
+                </el-button>
+              </div>
+            </article>
+          </div>
+
+          <div class="si-settings__actions">
+            <article class="si-settings__action">
+              <div class="si-settings__action-copy">
                 <h4>清空全部</h4>
                 <p>删除当前已存的全部 Span。</p>
               </div>
@@ -913,6 +941,9 @@ const sloDraft = reactive<ServiceSlo>({
 })
 const applyingTier = ref(false)
 const savingRollup = ref(false)
+const importingPack = ref(false)
+const importedTraceId = ref('')
+const packInput = ref<HTMLInputElement | null>(null)
 const storage = reactive({
   mode: '',
   stored: 0,
@@ -926,6 +957,7 @@ const storage = reactive({
   tier: '',
   minuteRollupEnabled: false,
   minuteRollupPolicy: '',
+  troubleshootPackLimit: '单个排障包不超过 1 MB、2000 条调用。超出后不会写入。',
   presets: [] as Array<{
     id: 'small' | 'medium' | string
     title: string
@@ -1297,7 +1329,40 @@ async function refreshStorage() {
   storage.tier = s.tier || ''
   storage.minuteRollupEnabled = !!s.minuteRollupEnabled
   storage.minuteRollupPolicy = s.minuteRollupPolicy || ''
+  storage.troubleshootPackLimit = s.troubleshootPackLimit || storage.troubleshootPackLimit
   storage.presets = Array.isArray(s.presets) ? s.presets : []
+}
+
+function pickPack() {
+  if (readOnly.value) return
+  packInput.value?.click()
+}
+
+async function onPackSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || readOnly.value) return
+  if (file.size > 1024 * 1024) {
+    importedTraceId.value = ''
+    showMsg('排障包超过 1 MB，没有导入', false)
+    return
+  }
+  importingPack.value = true
+  try {
+    const text = await file.text()
+    const pack = JSON.parse(text)
+    const saved = await ApiService.importTroubleshootPack(pack)
+    importedTraceId.value = saved.traceId || ''
+    showMsg(saved.message || '已导入', true)
+  } catch (e: any) {
+    importedTraceId.value = ''
+    const serverMessage = e?.response?.data?.message
+    const fallback = e instanceof SyntaxError ? '这不是排障包文件，没有导入' : '没有导入这个排障包'
+    showMsg(typeof serverMessage === 'string' && serverMessage ? serverMessage : fallback, false)
+  } finally {
+    importingPack.value = false
+  }
 }
 
 async function onMinuteRollupChange(enabled: string | number | boolean) {

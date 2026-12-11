@@ -274,7 +274,7 @@ const demoSteps = [
   { to: '/jdbc', label: '数据库', hint: '开启 jdbc-tracing-enabled 后看慢 SQL / 错误' },
   { to: '/redis', label: '缓存', hint: '开启 redis-tracing-enabled 后看慢命令 / 错误' },
   { to: '/messaging', label: '消息', hint: '开启 rabbit 或 kafka 追踪后，分开看交换机 / 队列和 Topic' },
-  { to: '/traces', label: '链路详情', hint: '打开一条 Trace → 复制 Trace ID /「排障包」' },
+  { to: '/traces', label: '链路详情', hint: '打开一条 Trace →「排障包」下载；换一台监测中心时，到设置 → 存储导入' },
   { to: '/settings?section=ai', label: '设置 · AI', hint: '看就绪态 / 模型 / 失败原因；未配齐时按钮灰显有提示' }
 ]
 

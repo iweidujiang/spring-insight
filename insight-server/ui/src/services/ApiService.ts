@@ -1299,6 +1299,7 @@ export class ApiService {
     minuteRollupEnabled?: boolean
     minuteRollupRetainHours?: number
     minuteRollupPolicy?: string
+    troubleshootPackLimit?: string
     presets?: Array<{
       id: string
       title: string
@@ -1320,6 +1321,19 @@ export class ApiService {
       minuteRollupEnabled: false,
       minuteRollupRetainHours: 168,
       minuteRollupPolicy: ''
+    })
+  }
+
+  /** 把排障包导入当前监测中心 */
+  static async importTroubleshootPack(pack: unknown): Promise<{
+    traceId: string
+    spanCount: number
+    alreadyPresent: boolean
+    message: string
+  }> {
+    return request('/storage/troubleshoot-pack', {
+      method: 'POST',
+      data: pack
     })
   }
 

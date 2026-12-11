@@ -3,6 +3,7 @@ package io.github.iweidujiang.springinsight.server.storage;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
 import io.github.iweidujiang.springinsight.storage.service.ServiceMinuteRollup;
 import io.github.iweidujiang.springinsight.storage.service.TraceSpanPersistenceService;
+import io.github.iweidujiang.springinsight.storage.service.TroubleshootPackImportService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -13,6 +14,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.servlet.http.HttpServletRequest;
+
+import java.io.IOException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -37,6 +41,7 @@ public class InsightStorageController {
     private final InsightServerStorageProperties storageProperties;
     private final StorageTierService storageTierService;
     private final ServiceMinuteRollup minuteRollup;
+    private final TroubleshootPackImportService troubleshootPackImportService;
 
     /**
      * @return 容量与保留策略摘要
@@ -69,6 +74,7 @@ public class InsightStorageController {
         body.put("minuteRollupEnabled", minuteRollup.isEnabled());
         body.put("minuteRollupRetainHours", minuteRollup.retainHours());
         body.put("minuteRollupPolicy", minuteRollup.policyText());
+        body.put("troubleshootPackLimit", TroubleshootPackImportService.limitText());
         List<Map<String, Object>> presets = new ArrayList<>();
         for (StorageTiers.Spec spec : StorageTiers.all()) {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -104,6 +110,23 @@ public class InsightStorageController {
         body.put("minuteRollupRetainHours", minuteRollup.retainHours());
         body.put("minuteRollupPolicy", minuteRollup.policyText());
         return body;
+    }
+
+    /**
+     * 导入排障包。超过体积或条数时不写入，并返回说明。
+     *
+     * @param request 原始 JSON
+     * @return 链路编号和页面说明；格式不对时 400
+     */
+    @PostMapping("/troubleshoot-pack")
+    public ResponseEntity<Map<String, Object>> importTroubleshootPack(HttpServletRequest request) {
+        try {
+            return ResponseEntity.ok(troubleshootPackImportService.importPack(request.getInputStream()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IOException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", "这不是排障包文件，没有导入"));
+        }
     }
 
     @PostMapping("/tier")

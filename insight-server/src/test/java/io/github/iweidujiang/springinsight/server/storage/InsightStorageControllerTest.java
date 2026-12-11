@@ -9,6 +9,7 @@ import io.github.iweidujiang.springinsight.server.settings.InsightRuntimeSetting
 import io.github.iweidujiang.springinsight.storage.impl.InMemorySpanStore;
 import io.github.iweidujiang.springinsight.storage.service.ServiceMinuteRollup;
 import io.github.iweidujiang.springinsight.storage.service.TraceSpanPersistenceService;
+import io.github.iweidujiang.springinsight.storage.service.TroubleshootPackImportService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,7 +59,8 @@ class InsightStorageControllerTest {
         TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(spans);
         minuteRollup = new ServiceMinuteRollup(spans, props);
         minuteRollup.setSettingsService(settings);
-        controller = new InsightStorageController(persistence, props, tiers, minuteRollup);
+        controller = new InsightStorageController(
+                persistence, props, tiers, minuteRollup, new TroubleshootPackImportService(persistence, new ObjectMapper()));
     }
 
     /**
@@ -76,6 +78,7 @@ class InsightStorageControllerTest {
         assertFalse(body.containsKey("filePath"));
         assertFalse(body.containsKey("sqlitePath"));
         assertEquals("", body.get("tier"));
+        assertTrue(String.valueOf(body.get("troubleshootPackLimit")).contains("1 MB"));
         assertEquals(2, ((java.util.List<?>) body.get("presets")).size());
     }
 
@@ -89,7 +92,8 @@ class InsightStorageControllerTest {
         props.setFilePath("./data/test-spans.json");
         TraceSpanPersistenceService persistence =
                 new TraceSpanPersistenceService(new InMemorySpanStore(props, "file"));
-        controller = new InsightStorageController(persistence, props, tiers, minuteRollup);
+        controller = new InsightStorageController(
+                persistence, props, tiers, minuteRollup, new TroubleshootPackImportService(persistence, new ObjectMapper()));
 
         Map<String, Object> body = controller.summary();
         assertEquals("file", body.get("mode"));
