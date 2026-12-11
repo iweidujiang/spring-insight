@@ -716,6 +716,15 @@ samp {
   color: var(--si-ink);
 }
 
+.si-user__role {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--si-muted);
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  padding: 0.05rem 0.4rem;
+}
+
 .si-user__avatar-wrap .el-icon {
   font-size: 0.72rem;
   color: var(--si-muted);

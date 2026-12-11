@@ -51,7 +51,38 @@ class InsightServerSecurityTest {
         assertTrue(store.login("admin", "bad") == null);
         String token = store.login("admin", "pass");
         assertTrue(token != null && store.isValid(token));
+        assertTrue(UiRole.ADMIN.equals(store.roleOf(token)));
         store.logout(token);
         assertFalse(store.isValid(token));
+    }
+
+    /**
+     * 只读开关关掉时，只读密码登不上；打开后只读会话不能改数据，管理员仍可以。
+     */
+    @Test
+    void viewerOffKeepsSingleUserAndOnBlocksWrites() {
+        io.github.iweidujiang.springinsight.server.config.InsightServerSecurityProperties p =
+                new io.github.iweidujiang.springinsight.server.config.InsightServerSecurityProperties();
+        p.setUiAuthEnabled(true);
+        p.setUiUsername("admin");
+        p.setUiPassword("pass");
+        p.setViewerUsername("viewer");
+        p.setViewerPassword("look");
+        UiSessionStore store = new UiSessionStore(p);
+        assertTrue(store.login("viewer", "look") == null);
+
+        p.setViewerEnabled(true);
+        String viewer = store.login("viewer", "look");
+        String admin = store.login("admin", "pass");
+        assertTrue(UiRole.VIEWER.equals(store.roleOf(viewer)));
+        assertTrue(UiRole.ADMIN.equals(store.roleOf(admin)));
+        assertTrue(UiRole.viewerBlocked(store.roleOf(viewer), "POST"));
+        assertTrue(UiRole.viewerBlocked(store.roleOf(viewer), "DELETE"));
+        assertFalse(UiRole.viewerBlocked(store.roleOf(viewer), "GET"));
+        assertFalse(UiRole.viewerBlocked(store.roleOf(admin), "POST"));
+
+        p.setViewerEnabled(false);
+        assertTrue(store.login("viewer", "look") == null);
+        assertTrue(store.login("admin", "pass") != null);
     }
 }

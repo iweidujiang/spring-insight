@@ -5,7 +5,7 @@
         v-if="section !== 'data' && section !== 'slo' && section !== 'security'"
         type="primary"
         :loading="saving"
-        :disabled="loading || saving"
+        :disabled="loading || saving || readOnly"
         @click="onSave"
       >
         <el-icon v-if="!saving" class="si-icon--me-1"><DocumentChecked /></el-icon>
@@ -13,6 +13,9 @@
       </el-button>
     </SiPageHeader>
 
+    <SiAlert v-if="readOnly" class="si-settings__alert" tone="warning">
+      当前是只读账号，可以查看控制台，不能改设置，也不能清库。要回到只有管理员的登录，把 viewer-enabled 设为 false 后重启。
+    </SiAlert>
     <SiAlert
       v-if="message"
       class="si-settings__alert"
@@ -125,7 +128,7 @@
                   plain
                   size="small"
                   class="si-condition__remove"
-                  :disabled="form.alert.conditions.length <= 1"
+                  :disabled="readOnly || form.alert.conditions.length <= 1"
                   :title="form.alert.conditions.length <= 1 ? '至少保留一条条件' : '删除条件'"
                   @click="removeCondition(index)"
                 >
@@ -134,7 +137,7 @@
                 </el-button>
               </div>
             </div>
-            <el-button size="small" class="si-conditions__add" @click="addCondition">
+            <el-button size="small" class="si-conditions__add" :disabled="readOnly" @click="addCondition">
               <el-icon class="si-icon--me-1"><Plus /></el-icon>添加条件
             </el-button>
           </div>
@@ -284,10 +287,10 @@
                   </SiFormField>
                 </template>
                 <div class="si-channel__actions">
-                  <el-button size="small" :loading="testingId === channel.id" @click="testChannel(channel, false)">
+                  <el-button size="small" :loading="testingId === channel.id" :disabled="readOnly" @click="testChannel(channel, false)">
                     <el-icon v-if="testingId !== channel.id" class="si-icon--me-1"><View /></el-icon>预览
                   </el-button>
-                  <el-button type="primary" plain size="small" :loading="testingId === channel.id" @click="testChannel(channel, true)">
+                  <el-button type="primary" plain size="small" :loading="testingId === channel.id" :disabled="readOnly" @click="testChannel(channel, true)">
                     <el-icon v-if="testingId !== channel.id" class="si-icon--me-1"><Promotion /></el-icon>测试发送
                   </el-button>
                 </div>
@@ -462,7 +465,7 @@
             <el-button
               type="primary"
               :loading="sloSaving"
-              :disabled="sloSaving || !sloDraft.serviceName.trim()"
+              :disabled="readOnly || sloSaving || !sloDraft.serviceName.trim()"
               @click="saveSloDraft"
             >
               <el-icon v-if="!sloSaving" class="si-icon--me-1"><Plus /></el-icon>
@@ -487,8 +490,8 @@
                 </span>
               </div>
               <div class="si-settings__slo-actions">
-                <el-button size="small" @click="editSlo(row)">编辑</el-button>
-                <el-button type="danger" plain size="small" @click="removeSlo(row.serviceName)">删除</el-button>
+                <el-button size="small" :disabled="readOnly" @click="editSlo(row)">编辑</el-button>
+                <el-button type="danger" plain size="small" :disabled="readOnly" @click="removeSlo(row.serviceName)">删除</el-button>
               </div>
             </li>
           </ul>
@@ -607,7 +610,7 @@
               <el-button
                 type="primary"
                 plain
-                :disabled="applyingTier || storage.tier === preset.id"
+                :disabled="readOnly || applyingTier || storage.tier === preset.id"
                 @click="confirmApplyTier(preset)"
               >
                 {{ storage.tier === preset.id ? '已套用' : '套用' }}
@@ -631,6 +634,7 @@
               <el-switch
                 :model-value="storage.minuteRollupEnabled"
                 :loading="savingRollup"
+                :disabled="readOnly"
                 @change="onMinuteRollupChange"
               />
             </article>
@@ -645,7 +649,7 @@
               <el-button
                 type="danger"
                 plain
-                :disabled="clearing || storage.stored === 0"
+                :disabled="readOnly || clearing || storage.stored === 0"
                 :title="storage.stored === 0 ? '当前没有可清空的 Span' : undefined"
                 @click="openClearDialog('all')"
               >
@@ -666,7 +670,7 @@
                   type="warning"
                   plain
                   class="si-settings__action-btn"
-                  :disabled="clearing"
+                  :disabled="readOnly || clearing"
                   @click="openClearDialog('older_than')"
                 >
                   按时间清理
@@ -695,7 +699,7 @@
                   type="warning"
                   plain
                   class="si-settings__action-btn"
-                  :disabled="clearing"
+                  :disabled="readOnly || clearing"
                   @click="openClearDialog('service')"
                 >
                   按服务清理
@@ -747,7 +751,18 @@
                 与 <code>ui-password</code>（可选 <code>ui-username</code>）。
               </p>
               <p v-if="security.uiAuthEnabled" class="si-settings__hint">
-                当前会话：{{ security.authenticated ? '已登录' : '未登录或已过期' }}
+                当前会话：{{ security.authenticated ? (readOnly ? '只读账号' : '管理员') : '未登录或已过期' }}
+              </p>
+            </article>
+            <article class="si-settings__security-card" :class="security.viewerActive ? 'is-on' : 'is-off'">
+              <div class="si-settings__security-head">
+                <strong>只读账号</strong>
+                <span class="si-settings__security-badge">{{ security.viewerActive ? '已开启' : '未开启' }}</span>
+              </div>
+              <p class="si-settings__hint">
+                默认关，仍然只有管理员一个登录。打开后可以另配一个只能看的账号，不能改设置，也不能清库。对应
+                <code>viewer-enabled</code>、<code>viewer-username</code> 和 <code>viewer-password</code>。
+                先要打开控制台登录。把 <code>viewer-enabled</code> 设为 false 并重启，就回到单用户。
               </p>
             </article>
           </div>
@@ -770,7 +785,7 @@
       <p class="si-confirm__warn">此操作不可恢复</p>
       <template #footer>
         <el-button :disabled="clearing" @click="closeClearDialog">取消</el-button>
-        <el-button type="danger" :loading="clearing" @click="runClear">
+        <el-button type="danger" :loading="clearing" :disabled="readOnly" @click="runClear">
           <el-icon v-if="!clearing" class="si-icon--me-1"><Delete /></el-icon>
           {{ clearing ? '清理中…' : '确认清理' }}
         </el-button>
@@ -826,8 +841,11 @@ const section = ref<SettingsSection>('alert')
 const security = reactive({
   ingestAuthEnabled: false,
   uiAuthEnabled: false,
-  authenticated: true
+  authenticated: true,
+  viewerActive: false,
+  role: ''
 })
+const readOnly = computed(() => security.role === 'viewer')
 
 /**
  * 把 URL / 别名解析为设置分区 id。
@@ -1182,11 +1200,12 @@ function syncLegacyFromConditions() {
 }
 
 function addCondition() {
+  if (readOnly.value) return
   form.alert.conditions.push(blankCondition())
 }
 
 function removeCondition(index: number) {
-  if (form.alert.conditions.length <= 1) return
+  if (readOnly.value || form.alert.conditions.length <= 1) return
   form.alert.conditions.splice(index, 1)
   syncLegacyFromConditions()
 }
@@ -1282,6 +1301,7 @@ async function refreshStorage() {
 }
 
 async function onMinuteRollupChange(enabled: string | number | boolean) {
+  if (readOnly.value) return
   const next = Boolean(enabled)
   savingRollup.value = true
   try {
@@ -1297,6 +1317,7 @@ async function onMinuteRollupChange(enabled: string | number | boolean) {
 }
 
 async function confirmApplyTier(preset: (typeof storage.presets)[number]) {
+  if (readOnly.value) return
   const id = preset.id === 'medium' ? 'medium' : preset.id === 'small' ? 'small' : ''
   if (!id) {
     showMsg('无法识别的档位', false)
@@ -1371,10 +1392,14 @@ async function loadSecurityStatus() {
     security.ingestAuthEnabled = status.ingestAuthEnabled
     security.uiAuthEnabled = status.uiAuthEnabled
     security.authenticated = status.authenticated
+    security.viewerActive = status.viewerActive
+    security.role = status.role
   } catch {
     security.ingestAuthEnabled = false
     security.uiAuthEnabled = false
     security.authenticated = true
+    security.viewerActive = false
+    security.role = ''
   }
 }
 
@@ -1383,6 +1408,7 @@ async function loadSlos() {
 }
 
 async function saveSloDraft() {
+  if (readOnly.value) return
   const name = sloDraft.serviceName.trim()
   if (!name) {
     showMsg('请填写服务名', false)
@@ -1415,7 +1441,7 @@ async function saveSloDraft() {
 }
 
 async function removeSlo(serviceName: string) {
-  if (!serviceName || !window.confirm(`确定删除 ${serviceName} 的 SLO？`)) return
+  if (readOnly.value || !serviceName || !window.confirm(`确定删除 ${serviceName} 的 SLO？`)) return
   try {
     await ApiService.deleteSlo(serviceName)
     if (sloEditOriginal.value === serviceName) resetSloDraft()
@@ -1489,6 +1515,7 @@ async function load() {
 }
 
 async function onSave() {
+  if (readOnly.value) return
   saving.value = true
   message.value = ''
   try {
@@ -1605,6 +1632,7 @@ function channelLooksReady(channel: ChannelDraft): boolean {
 }
 
 async function testChannel(channel: ChannelDraft, send: boolean) {
+  if (readOnly.value) return
   testingId.value = channel.id
   channelResults[channel.id] = ''
   clearChannelFeedback(channel.id)
@@ -1694,7 +1722,7 @@ function closeClearDialog() {
 }
 
 async function runClear() {
-  if (!clearDialog.open || clearing.value) return
+  if (readOnly.value || !clearDialog.open || clearing.value) return
   const scope = clearDialog.scope
   clearing.value = true
   message.value = ''

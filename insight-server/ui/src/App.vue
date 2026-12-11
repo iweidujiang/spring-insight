@@ -61,6 +61,7 @@
               <span class="si-user__avatar-wrap">
                 <el-avatar :size="30" :style="avatarStyle">{{ userInitial }}</el-avatar>
                 <span class="si-user__name">{{ displayName }}</span>
+                <span v-if="readOnly" class="si-user__role">只读</span>
                 <el-icon><ArrowDown /></el-icon>
               </span>
               <template #dropdown>
@@ -103,7 +104,7 @@ import { useRoute, useRouter } from 'vue-router'
 import InsightMark from './components/InsightMark.vue'
 import NotificationComponent from './components/NotificationComponent.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
-import { fetchAuthStatus, getUiToken, getUiUsername, logout } from './services/AuthService'
+import { fetchAuthStatus, getUiRole, getUiToken, getUiUsername, logout } from './services/AuthService'
 import { buildNavLocation, mergeQuery, persistEnv, resolveEnv } from './utils/insightQuery'
 import { ApiService } from './services/ApiService'
 
@@ -140,6 +141,7 @@ const isLoginRoute = computed(() => route.path === '/login')
 /** Server 是否开启控制台登录 */
 const authEnabled = ref(false)
 const signedIn = ref(false)
+const readOnly = ref(false)
 const displayName = ref('管理员')
 const showUserMenu = computed(() => authEnabled.value && signedIn.value)
 const userInitial = computed(() => {
@@ -158,9 +160,11 @@ async function refreshAuthAndUser() {
   try {
     const status = await fetchAuthStatus()
     authEnabled.value = !!status.uiAuthEnabled
+    readOnly.value = status.role === 'viewer'
   } catch {
     // 探测失败时：有本地 token 仍展示退出，避免无法登出
     authEnabled.value = !!getUiToken()
+    readOnly.value = getUiRole() === 'viewer'
   }
   signedIn.value = !!getUiToken()
   displayName.value = getUiUsername() || '管理员'

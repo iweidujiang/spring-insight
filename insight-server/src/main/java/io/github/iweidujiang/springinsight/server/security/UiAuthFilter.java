@@ -52,12 +52,21 @@ public class UiAuthFilter extends OncePerRequestFilter {
         }
         String token = InsightTokenSupport.extractUiToken(request);
         if (!sessionStore.isValid(token)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.getWriter().write("{\"success\":false,\"message\":\"ui authentication required\"}");
+            writeJson(response, HttpServletResponse.SC_UNAUTHORIZED, "ui authentication required");
+            return;
+        }
+        if (UiRole.viewerBlocked(sessionStore.roleOf(token), request.getMethod())) {
+            writeJson(response, HttpServletResponse.SC_FORBIDDEN, "只读账号不能修改设置或清理数据");
             return;
         }
         filterChain.doFilter(request, response);
+    }
+
+    private static void writeJson(HttpServletResponse response, int status, String message) throws IOException {
+        response.setStatus(status);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        String escaped = message == null ? "" : message.replace("\\", "\\\\").replace("\"", "\\\"");
+        response.getWriter().write("{\"success\":false,\"message\":\"" + escaped + "\"}");
     }
 }

@@ -2,6 +2,7 @@ import axios from 'axios'
 
 const UI_TOKEN_KEY = 'spring-insight-ui-token'
 const UI_USER_KEY = 'spring-insight-ui-username'
+const UI_ROLE_KEY = 'spring-insight-ui-role'
 
 const authClient = axios.create({
   baseURL: '/api/v1/auth',
@@ -23,9 +24,36 @@ export function setUiToken(token: string) {
   if (!token) {
     localStorage.removeItem(UI_TOKEN_KEY)
     localStorage.removeItem(UI_USER_KEY)
+    localStorage.removeItem(UI_ROLE_KEY)
     return
   }
   localStorage.setItem(UI_TOKEN_KEY, token)
+}
+
+/**
+ * @returns admin 或 viewer；没有则空串
+ */
+export function getUiRole(): string {
+  return localStorage.getItem(UI_ROLE_KEY) || ''
+}
+
+/**
+ * @param role 登录角色
+ */
+export function setUiRole(role: string) {
+  const value = role === 'viewer' ? 'viewer' : role === 'admin' ? 'admin' : ''
+  if (!value) {
+    localStorage.removeItem(UI_ROLE_KEY)
+    return
+  }
+  localStorage.setItem(UI_ROLE_KEY, value)
+}
+
+/**
+ * @returns 当前是否只读账号
+ */
+export function isViewer(): boolean {
+  return getUiRole() === 'viewer'
 }
 
 /**
@@ -54,15 +82,23 @@ export async function fetchAuthStatus(): Promise<{
   uiAuthEnabled: boolean
   ingestAuthEnabled: boolean
   authenticated: boolean
+  viewerEnabled: boolean
+  viewerActive: boolean
+  role: string
 }> {
   const token = getUiToken()
   const { data } = await authClient.get('/status', {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined
   })
   const uiAuthEnabled = !!data.uiAuthEnabled
+  const role = data.role === 'viewer' ? 'viewer' : data.role === 'admin' ? 'admin' : ''
+  if (role) setUiRole(role)
   return {
     uiAuthEnabled,
     ingestAuthEnabled: !!data.ingestAuthEnabled,
+    viewerEnabled: !!data.viewerEnabled,
+    viewerActive: !!data.viewerActive,
+    role,
     // 未开登录视为已通过；开了登录则以服务端校验为准（缺字段时回退为「有本地 token」）
     authenticated: uiAuthEnabled
       ? data.authenticated === true
@@ -88,6 +124,7 @@ export async function login(username: string, password: string): Promise<void> {
   }
   setUiToken(data.token)
   setUiUsername(username)
+  setUiRole(data.role === 'viewer' ? 'viewer' : 'admin')
 }
 
 /**

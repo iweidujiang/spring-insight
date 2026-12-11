@@ -45,6 +45,22 @@ public class InsightServerSecurityProperties {
     private int uiSessionTtlHours = 24;
 
     /**
+     * 是否另开一个只读登录。默认关，仍只有 {@link #uiUsername} 这一个账号。
+     * 关掉后重启，就回到单用户。
+     */
+    private boolean viewerEnabled = false;
+
+    /**
+     * 只读账号用户名。需与管理员不同。
+     */
+    private String viewerUsername = "viewer";
+
+    /**
+     * 只读账号密码。未填则只读登录不会生效。
+     */
+    private String viewerPassword = "";
+
+    /**
      * @return 是否应对上报请求做 Token 校验
      */
     public boolean isIngestAuthActive() {
@@ -70,5 +86,28 @@ public class InsightServerSecurityProperties {
      */
     public String normalizedUiPassword() {
         return uiPassword == null ? "" : uiPassword;
+    }
+
+    /**
+     * @return 只读登录是否真正可用：控制台登录已开、只读开关已开，且用户名和密码都写了
+     */
+    public boolean isViewerLoginActive() {
+        return uiAuthEnabled && viewerEnabled
+                && StringUtils.hasText(normalizedViewerUsername())
+                && StringUtils.hasText(viewerPassword);
+    }
+
+    /**
+     * @return 规范化只读用户名
+     */
+    public String normalizedViewerUsername() {
+        return viewerUsername == null ? "" : viewerUsername.trim();
+    }
+
+    /**
+     * @return 只读密码；未配置为空串
+     */
+    public String normalizedViewerPassword() {
+        return viewerPassword == null ? "" : viewerPassword;
     }
 }

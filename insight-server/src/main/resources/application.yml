@@ -34,6 +34,11 @@ spring:
         ui-username: admin
         ui-password: ""
         ui-session-ttl-hours: 24
+        # 只读账号默认关。打开后另有一个只能看、不能改设置和清库的登录。
+        # 关掉 viewer-enabled 并重启，就回到只有管理员。
+        viewer-enabled: false
+        viewer-username: viewer
+        viewer-password: ""
       # 轻量告警（默认关；enabled 且 webhook、邮件、钉钉、飞书或企业微信就绪后约每 60 秒扫描）
       # metric: error_rate | error_count | latency_p95（阈值单位分别为 % / 次 / 毫秒）
       alert:

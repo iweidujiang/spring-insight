@@ -64,6 +64,7 @@ java -jar insight-server-2.3.0.jar \
 
 - 官方 `compose.yaml` 默认**不**开控制台登录；持久化推荐 **sqlite**（可用 `INSIGHT_STORAGE_MODE=file` 继续用旧 JSON 落盘）
 - 本地开发用 `compose.dev.yaml` 时默认 `admin` / `1`（可用 `.env` 改密码或关闭鉴权）
+- 需要同事只能看、不能改时，在已开启控制台登录后再打开只读账号（另一套用户名和密码）。关掉只读开关并重启，就回到只有管理员
 - 告警、AI、SLO 等在控制台 **设置** 页配置
 - **换存储模式不会自动迁移数据**（`spans.json` 与 `insight.db` 互不相通）；关于页 / 设置页也会提示推荐与注意
 

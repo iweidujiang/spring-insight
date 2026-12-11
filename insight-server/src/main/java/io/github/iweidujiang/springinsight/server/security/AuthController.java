@@ -54,11 +54,16 @@ public class AuthController {
         boolean uiAuthEnabled = securityProperties.isUiAuthEnabled();
         body.put("uiAuthEnabled", uiAuthEnabled);
         body.put("ingestAuthEnabled", securityProperties.isIngestAuthActive());
+        body.put("viewerEnabled", securityProperties.isViewerEnabled());
+        body.put("viewerActive", securityProperties.isViewerLoginActive());
         if (!uiAuthEnabled) {
             body.put("authenticated", true);
+            body.put("role", UiRole.ADMIN);
         } else {
             String token = InsightTokenSupport.extractUiToken(request);
-            body.put("authenticated", sessionStore.isValid(token));
+            boolean authenticated = sessionStore.isValid(token);
+            body.put("authenticated", authenticated);
+            body.put("role", authenticated ? sessionStore.roleOf(token) : "");
         }
         return ResponseEntity.ok(body);
     }
@@ -94,6 +99,7 @@ public class AuthController {
         body.put("success", true);
         body.put("token", token);
         body.put("tokenType", "Bearer");
+        body.put("role", sessionStore.roleOf(token));
         return ResponseEntity.ok(body);
     }
 

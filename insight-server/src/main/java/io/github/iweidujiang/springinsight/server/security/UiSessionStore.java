@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class UiSessionStore {
 
     private final InsightServerSecurityProperties securityProperties;
-    private final Map<String, Instant> sessions = new ConcurrentHashMap<>();
+    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
 
     /**
      * @param securityProperties 安全配置（含 TTL）
@@ -37,20 +37,25 @@ public class UiSessionStore {
         if (!securityProperties.isUiAuthEnabled()) {
             return null;
         }
-        if (!StringUtils.hasText(securityProperties.normalizedUiPassword())) {
-            return null;
-        }
-        boolean userOk = InsightTokenSupport.equalsConstantTime(
-                securityProperties.normalizedUiUsername(), username == null ? "" : username.trim());
-        boolean passOk = InsightTokenSupport.equalsConstantTime(
-                securityProperties.normalizedUiPassword(), password == null ? "" : password);
-        if (!userOk || !passOk) {
+        String user = username == null ? "" : username.trim();
+        String pass = password == null ? "" : password;
+        String role = matchRole(user, pass);
+        if (role == null) {
             return null;
         }
         String token = UUID.randomUUID().toString().replace("-", "");
         int hours = Math.max(1, securityProperties.getUiSessionTtlHours());
-        sessions.put(token, Instant.now().plusSeconds(hours * 3600L));
+        sessions.put(token, new Session(Instant.now().plusSeconds(hours * 3600L), role));
         return token;
+    }
+
+    /**
+     * @param token 会话 token
+     * @return {@link UiRole#ADMIN} 或 {@link UiRole#VIEWER}；无效会话为空串
+     */
+    public String roleOf(String token) {
+        Session session = liveSession(token);
+        return session == null ? "" : session.role;
     }
 
     /**
@@ -69,17 +74,42 @@ public class UiSessionStore {
      * @return 是否有效
      */
     public boolean isValid(String token) {
+        return liveSession(token) != null;
+    }
+
+    /**
+     * 管理员密码优先。只读开关关掉，或没配只读密码时，只读账号登不上。
+     */
+    private String matchRole(String username, String password) {
+        if (StringUtils.hasText(securityProperties.normalizedUiPassword())
+                && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedUiUsername(), username)
+                && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedUiPassword(), password)) {
+            return UiRole.ADMIN;
+        }
+        if (securityProperties.isViewerLoginActive()
+                && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedViewerUsername(), username)
+                && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedViewerPassword(), password)) {
+            return UiRole.VIEWER;
+        }
+        return null;
+    }
+
+    private Session liveSession(String token) {
         if (!StringUtils.hasText(token)) {
-            return false;
+            return null;
         }
-        Instant exp = sessions.get(token.trim());
-        if (exp == null) {
-            return false;
+        String key = token.trim();
+        Session session = sessions.get(key);
+        if (session == null) {
+            return null;
         }
-        if (Instant.now().isAfter(exp)) {
-            sessions.remove(token.trim());
-            return false;
+        if (Instant.now().isAfter(session.expiresAt)) {
+            sessions.remove(key);
+            return null;
         }
-        return true;
+        return session;
+    }
+
+    private record Session(Instant expiresAt, String role) {
     }
 }
