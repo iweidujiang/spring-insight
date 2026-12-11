@@ -130,6 +130,7 @@
     <SiAlert v-if="layoutError" tone="warning" class="si-dashboard__alert">{{ layoutError }}</SiAlert>
     <SiAlert v-if="loadError" tone="danger" class="si-dashboard__alert">{{ loadError }}</SiAlert>
     <SiAlert v-else-if="queryBudgetHint" tone="warning" class="si-dashboard__alert">{{ queryBudgetHint }}</SiAlert>
+    <SiAlert v-if="rollupHint" tone="info" class="si-dashboard__alert">{{ rollupHint }}</SiAlert>
 
     <div
       v-show="!loading"
@@ -278,6 +279,7 @@
             <div class="si-overview__head">
               <span>
                 <el-icon class="me-2"><FirstAidKit /></el-icon>服务健康
+                <em v-if="rollupHint">· 分钟汇总</em>
                 <em
                   v-if="staleServiceCount > 0"
                   class="si-dashboard__stale-hint"
@@ -304,7 +306,7 @@
 
           <div v-if="panelVisible('slow-services')" class="si-overview__panel">
             <div class="si-overview__head">
-              <span>慢服务 <PercentileHelp /></span>
+              <span>慢服务 <PercentileHelp /> <em v-if="rollupHint">· 分钟汇总</em></span>
               <el-button link type="primary" size="small" @click="goSlowTraces()">更多</el-button>
             </div>
             <ul v-if="slowServices.length" class="si-dashboard__rail-list">
@@ -324,7 +326,7 @@
 
           <div v-if="panelVisible('error-services')" class="si-overview__panel">
             <div class="si-overview__head">
-              <span><el-icon class="me-2"><WarningFilled /></el-icon>异常服务</span>
+              <span><el-icon class="me-2"><WarningFilled /></el-icon>异常服务 <em v-if="rollupHint">· 分钟汇总</em></span>
               <el-button type="danger" plain size="small" @click="goErrors">错误分析</el-button>
             </div>
             <ul v-if="errorAnalysis.length" class="si-dashboard__rail-list">
@@ -564,6 +566,7 @@ const loading = ref(true)
 const loadError = ref('')
 const layoutError = ref('')
 const queryBudgetHint = ref('')
+const rollupHint = ref('')
 const exporting = ref(false)
 const layoutSaving = ref(false)
 const layoutMenuOpen = ref(false)
@@ -1522,6 +1525,7 @@ const loadData = async () => {
     loading.value = true
     loadError.value = ''
     queryBudgetHint.value = ''
+    rollupHint.value = ''
     const window = observationWindow.value
     const env = resolveEnv(route.query)
     const h = hours.value
@@ -1590,6 +1594,9 @@ const loadData = async () => {
     dependencies.value = serviceDeps
     serviceStats.value = serviceStatsData
     serviceLatency.value = latencyData
+    rollupHint.value = latencyData.some((row) => row?.rollup)
+      ? '服务耗时和错误率来自分钟汇总，不是逐条链路。p95 按直方图估算；明细被清掉之后，这里仍能看到这段时间的次数和错误。'
+      : ''
     errorAnalysis.value = errorAnalysisData
     collectorStats.value = collectorStatsData
     recentTraces.value = Array.isArray(recent) ? recent : []

@@ -206,6 +206,7 @@ function normalizeLatencyRow(raw: any) {
     anomaly: Boolean(raw.anomaly),
     anomalyDetail: raw.anomalyDetail ?? null,
     env: String(raw.env ?? '').trim(),
+    rollup: Boolean(raw.rollup),
     ...normalizePresenceFields(raw)
   }
 }
@@ -1295,6 +1296,9 @@ export class ApiService {
     filePath?: string
     sqlitePath?: string
     tier?: string
+    minuteRollupEnabled?: boolean
+    minuteRollupRetainHours?: number
+    minuteRollupPolicy?: string
     presets?: Array<{
       id: string
       title: string
@@ -1312,7 +1316,22 @@ export class ApiService {
       retentionEnabled: false,
       usageRatio: 0,
       tier: '',
-      presets: []
+      presets: [],
+      minuteRollupEnabled: false,
+      minuteRollupRetainHours: 168,
+      minuteRollupPolicy: ''
+    })
+  }
+
+  /** 打开或关闭分钟汇总 */
+  static async setMinuteRollup(enabled: boolean): Promise<{
+    minuteRollupEnabled: boolean
+    minuteRollupRetainHours: number
+    minuteRollupPolicy: string
+  }> {
+    return request('/storage/minute-rollup', {
+      method: 'POST',
+      data: { enabled }
     })
   }
 

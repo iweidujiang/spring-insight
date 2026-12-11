@@ -51,6 +51,11 @@ public class InsightServerStorageProperties {
     private Retention retention = new Retention();
 
     /**
+     * 分钟汇总。默认关。打开后新上报的链路按分钟累计错误率和耗时，明细删掉后仍可看。
+     */
+    private MinuteRollup minuteRollup = new MinuteRollup();
+
+    /**
      * sqlite 模式参数
      */
     private Sqlite sqlite = new Sqlite();
@@ -83,6 +88,17 @@ public class InsightServerStorageProperties {
             return m;
         }
         return "memory";
+    }
+
+    /**
+     * 分钟汇总。和明细的条数、保留时间分开。
+     */
+    @Data
+    public static class MinuteRollup {
+        /** 默认关 */
+        private boolean enabled = false;
+        /** 汇总另留的小时数；{@code <=0} 时按 7 天 */
+        private int retainHours = 168;
     }
 
     /**

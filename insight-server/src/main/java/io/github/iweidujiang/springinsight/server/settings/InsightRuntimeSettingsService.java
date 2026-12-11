@@ -935,6 +935,7 @@ public class InsightRuntimeSettingsService {
         if (s.getStorageTier() != null) {
             c.setStorageTier(copyStorageTier(s.getStorageTier()));
         }
+        c.setMinuteRollupEnabled(s.getMinuteRollupEnabled());
         if (s.getSlos() != null) {
             List<ServiceSlo> slos = new ArrayList<>();
             for (ServiceSlo slo : s.getSlos()) {

@@ -7,6 +7,7 @@ import io.github.iweidujiang.springinsight.server.config.InsightServerStoragePro
 import io.github.iweidujiang.springinsight.server.settings.InsightRuntimeSettingsService;
 import io.github.iweidujiang.springinsight.server.settings.InsightRuntimeSettingsStore;
 import io.github.iweidujiang.springinsight.storage.impl.InMemorySpanStore;
+import io.github.iweidujiang.springinsight.storage.service.ServiceMinuteRollup;
 import io.github.iweidujiang.springinsight.storage.service.TraceSpanPersistenceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ class InsightStorageControllerTest {
     private InsightStorageController controller;
     private InsightServerStorageProperties props;
     private StorageTierService tiers;
+    private ServiceMinuteRollup minuteRollup;
 
     /**
      * 使用 memory 门面构造控制器。
@@ -54,7 +56,9 @@ class InsightStorageControllerTest {
         InMemorySpanStore spans = new InMemorySpanStore(props, "memory");
         tiers = new StorageTierService(props, settings, spans);
         TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(spans);
-        controller = new InsightStorageController(persistence, props, tiers);
+        minuteRollup = new ServiceMinuteRollup(spans, props);
+        minuteRollup.setSettingsService(settings);
+        controller = new InsightStorageController(persistence, props, tiers, minuteRollup);
     }
 
     /**
@@ -85,7 +89,7 @@ class InsightStorageControllerTest {
         props.setFilePath("./data/test-spans.json");
         TraceSpanPersistenceService persistence =
                 new TraceSpanPersistenceService(new InMemorySpanStore(props, "file"));
-        controller = new InsightStorageController(persistence, props, tiers);
+        controller = new InsightStorageController(persistence, props, tiers, minuteRollup);
 
         Map<String, Object> body = controller.summary();
         assertEquals("file", body.get("mode"));

@@ -19,6 +19,10 @@ spring:
           # 0 = 不按时间裁；例如 72 表示只保留最近 72 小时
           max-age-hours: 0
           vacuum-interval-ms: 60000
+        # 分钟汇总默认关。打开后只累计新上报的链路；明细仍按条数和时间删除，汇总另留
+        minute-rollup:
+          enabled: false
+          retain-hours: 168
         sqlite:
           path: ./data/insight.db
       security:

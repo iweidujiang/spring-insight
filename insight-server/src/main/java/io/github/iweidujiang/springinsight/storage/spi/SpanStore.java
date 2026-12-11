@@ -1,6 +1,7 @@
 package io.github.iweidujiang.springinsight.storage.spi;
 
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
+import io.github.iweidujiang.springinsight.storage.MinuteRollupPoint;
 import org.springframework.lang.Nullable;
 
 import java.util.List;
@@ -231,6 +232,47 @@ public interface SpanStore {
      * @return 删除条数
      */
     int purgeByService(String serviceName);
+
+    /**
+     * 用这一格的完整计数盖过已有分钟汇总。memory / file 默认不落盘。
+     *
+     * @param point 一分钟的累计；空则忽略
+     */
+    default void saveMinuteRollup(MinuteRollupPoint point) {
+    }
+
+    /**
+     * @return 已落盘的分钟汇总；默认没有
+     */
+    default List<MinuteRollupPoint> loadMinuteRollups() {
+        return List.of();
+    }
+
+    /**
+     * 删除早于截止时间的分钟汇总。
+     *
+     * @param cutoffEpochMs 分钟起点早于该时刻则删除
+     * @return 删除格数
+     */
+    default int purgeMinuteRollupsOlderThan(long cutoffEpochMs) {
+        return 0;
+    }
+
+    /**
+     * 清空全部分钟汇总。
+     */
+    default void clearMinuteRollups() {
+    }
+
+    /**
+     * 删除某个服务的分钟汇总。
+     *
+     * @param serviceName 服务名；空则不删
+     * @return 删除格数
+     */
+    default int purgeMinuteRollupsByService(String serviceName) {
+        return 0;
+    }
 
     /**
      * 释放资源（文件刷盘、关闭 JDBC 等）。

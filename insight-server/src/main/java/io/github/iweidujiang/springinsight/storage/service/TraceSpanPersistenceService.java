@@ -42,6 +42,7 @@ public class TraceSpanPersistenceService {
 
     private final SpanStore spanStore;
     private final InsightServerStorageProperties storageProperties;
+    private ServiceMinuteRollup minuteRollup;
 
     /**
      * 单测便捷构造（不启用快照预算）。
@@ -61,6 +62,14 @@ public class TraceSpanPersistenceService {
                                        InsightServerStorageProperties storageProperties) {
         this.spanStore = spanStore;
         this.storageProperties = storageProperties;
+    }
+
+    /**
+     * @param minuteRollup 分钟汇总；没有则明细查询保持原样
+     */
+    @Autowired(required = false)
+    public void setMinuteRollup(ServiceMinuteRollup minuteRollup) {
+        this.minuteRollup = minuteRollup;
     }
 
     /**
@@ -88,6 +97,9 @@ public class TraceSpanPersistenceService {
         StopWatch sw = new StopWatch();
         sw.start();
         int added = spanStore.saveAll(batch);
+        if (minuteRollup != null) {
+            minuteRollup.recordAll(batch);
+        }
         sw.stop();
         log.info("[存储] 写入 {} 条 Span（mode={}），耗时={}ms，当前持有={}",
                 added, spanStore.mode(), sw.getTotalTimeMillis(), spanStore.size());
@@ -1310,7 +1322,7 @@ public class TraceSpanPersistenceService {
             out.sort((x, y) -> Double.compare(
                     ((Number) y.get("error_rate")).doubleValue(),
                     ((Number) x.get("error_rate")).doubleValue()));
-            return out;
+            return preferErrorRollup(out, fromInclusiveMs, toExclusiveMs, wanted);
         }
         Map<String, long[]> agg = new HashMap<>();
         for (TraceSpan s : spanStore.snapshot()) {
@@ -1351,7 +1363,79 @@ public class TraceSpanPersistenceService {
         out.sort((a, b) -> Double.compare(
                 ((Number) b.get("error_rate")).doubleValue(),
                 ((Number) a.get("error_rate")).doubleValue()));
-        return out;
+        return preferErrorRollup(out, fromInclusiveMs, toExclusiveMs, wanted);
+    }
+
+    /**
+     * 明细超过查询上限，或这段时间已经没有明细时，改用分钟汇总。
+     * 汇总还是空的则仍返回明细结果，避免仪表盘突然空白。
+     */
+    private List<Map<String, Object>> preferLatencyRollup(List<Map<String, Object>> spanRows,
+                                                           long fromInclusiveMs,
+                                                           long toExclusiveMs,
+                                                           int limit,
+                                                           String env) {
+        if (minuteRollup == null || !minuteRollup.isEnabled()) {
+            return spanRows;
+        }
+        List<Map<String, Object>> rolled = minuteRollup.latencyRows(fromInclusiveMs, toExclusiveMs, env);
+        boolean prefer = isOverSnapshotBudget() || !windowHasDetail(fromInclusiveMs, toExclusiveMs, env);
+        if (!prefer || rolled.isEmpty()) {
+            return spanRows;
+        }
+        int max = Math.max(1, limit);
+        if (rolled.size() > max) {
+            return new ArrayList<>(rolled.subList(0, max));
+        }
+        return rolled;
+    }
+
+    /**
+     * 与延迟摘要同一条件：明细不够看时，错误率也改用分钟汇总。
+     */
+    private List<Map<String, Object>> preferErrorRollup(List<Map<String, Object>> spanRows,
+                                                         long fromInclusiveMs,
+                                                         long toExclusiveMs,
+                                                         String env) {
+        if (minuteRollup == null || !minuteRollup.isEnabled()) {
+            return spanRows;
+        }
+        List<Map<String, Object>> rolled = minuteRollup.latencyRows(fromInclusiveMs, toExclusiveMs, env);
+        boolean prefer = isOverSnapshotBudget() || !windowHasDetail(fromInclusiveMs, toExclusiveMs, env);
+        if (!prefer || rolled.isEmpty()) {
+            return spanRows;
+        }
+        List<Map<String, Object>> errors = new ArrayList<>();
+        for (Map<String, Object> row : rolled) {
+            long errorCount = row.get("error_count") instanceof Number number ? number.longValue() : 0L;
+            if (errorCount <= 0L) {
+                continue;
+            }
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("service_name", row.get("service_name"));
+            error.put("total_calls", row.get("span_count"));
+            error.put("error_calls", errorCount);
+            error.put("error_rate", row.get("error_rate"));
+            error.put("rollup", true);
+            errors.add(error);
+        }
+        errors.sort((a, b) -> Double.compare(
+                ((Number) b.get("error_rate")).doubleValue(),
+                ((Number) a.get("error_rate")).doubleValue()));
+        return errors;
+    }
+
+    /**
+     * 这个时间窗里是否还有明细。没有时才用分钟汇总补上。
+     */
+    private boolean windowHasDetail(long fromInclusiveMs, long toExclusiveMs, String env) {
+        String wanted = SpanEnv.normalize(env);
+        for (ServiceAggregate aggregate : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null, wanted)) {
+            if (aggregate != null && aggregate.spanCount() > 0L) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1638,11 +1722,13 @@ public class TraceSpanPersistenceService {
                     ((Number) b.get("p95_ms")).longValue(),
                     ((Number) a.get("p95_ms")).longValue()));
             if (fromAgg.size() > max) {
-                return new ArrayList<>(fromAgg.subList(0, max));
+                fromAgg = new ArrayList<>(fromAgg.subList(0, max));
             }
-            return fromAgg;
+            return preferLatencyRollup(fromAgg, fromInclusiveMs, toExclusiveMs, max, wanted);
         }
-        return getServiceLatencySummariesSince(fromInclusiveMs, limit, wanted);
+        return preferLatencyRollup(
+                getServiceLatencySummariesSince(fromInclusiveMs, limit, wanted),
+                fromInclusiveMs, toExclusiveMs, Math.max(1, limit), wanted);
     }
 
     /**
@@ -2163,6 +2249,9 @@ public class TraceSpanPersistenceService {
      */
     public int clearAllSpans() {
         int deleted = spanStore.clearAll();
+        if (minuteRollup != null) {
+            minuteRollup.clear();
+        }
         log.info("[存储] clearAll 删除 {} 条，mode={}，剩余={}", deleted, spanStore.mode(), spanStore.size());
         return deleted;
     }
@@ -2387,6 +2476,9 @@ public class TraceSpanPersistenceService {
      */
     public int purgeSpansByService(String serviceName) {
         int deleted = spanStore.purgeByService(serviceName);
+        if (minuteRollup != null) {
+            minuteRollup.forgetService(serviceName);
+        }
         log.info("[存储] purgeByService service={} 删除 {} 条，mode={}，剩余={}",
                 serviceName, deleted, spanStore.mode(), spanStore.size());
         return deleted;

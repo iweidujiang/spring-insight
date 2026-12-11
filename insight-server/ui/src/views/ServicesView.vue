@@ -15,6 +15,7 @@
     </SiPageHeader>
 
     <SiAlert v-if="loadError" tone="danger" class="si-services__alert">{{ loadError }}</SiAlert>
+    <SiAlert v-else-if="rollupHint" tone="info" class="si-services__alert">{{ rollupHint }}</SiAlert>
     <SiLoading v-if="loading" text="正在加载服务列表…" />
 
     <template v-else>
@@ -92,6 +93,7 @@ type ServiceRow = {
   quietMinutes: number | null
   staleThresholdMinutes: number
   env: string
+  rollup?: boolean
 }
 
 const route = useRoute()
@@ -102,6 +104,11 @@ const hours = computed(() => windowHours(observationWindow.value))
 const loading = ref(true)
 const loadError = ref('')
 const rows = ref<ServiceRow[]>([])
+const rollupHint = computed(() =>
+  rows.value.some((row) => row.rollup)
+    ? '这一页的次数、错误和 p95 来自分钟汇总，不是逐条链路。'
+    : ''
+)
 
 const columns: SiColumn<ServiceRow>[] = [
   {
@@ -219,7 +226,8 @@ const load = async () => {
           avgMs: Number(row.avgMs || 0),
           p95Ms: Number(row.p95Ms || 0),
           ...presence,
-          env: String(row.env || presence.env || '').trim()
+          env: String(row.env || presence.env || '').trim(),
+          rollup: Boolean(row.rollup)
         }
       })
       .filter((row) => row.serviceName)

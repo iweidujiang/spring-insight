@@ -3,6 +3,8 @@ package io.github.iweidujiang.springinsight.storage.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.storage.MinuteLatencyHistogram;
+import io.github.iweidujiang.springinsight.storage.MinuteRollupPoint;
 import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
@@ -98,6 +100,19 @@ public class SqliteSpanStore implements SpanStore {
             st.execute("CREATE INDEX IF NOT EXISTS idx_span_start_service ON spans(start_time, service_name)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_span_start_error ON spans(start_time, error)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_span_start_component ON spans(start_time, component)");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS service_minute_rollup (
+                      minute_ms INTEGER NOT NULL,
+                      service_name TEXT NOT NULL,
+                      env TEXT NOT NULL DEFAULT '',
+                      span_count INTEGER NOT NULL,
+                      error_count INTEGER NOT NULL,
+                      duration_sum INTEGER NOT NULL,
+                      max_duration INTEGER NOT NULL,
+                      hist TEXT NOT NULL,
+                      PRIMARY KEY (minute_ms, service_name, env)
+                    )
+                    """);
             st.execute("CREATE INDEX IF NOT EXISTS idx_span_remote ON spans(remote_service)");
             // 旧行补齐远端列，便于聚合下推覆盖历史数据
             try {
@@ -807,6 +822,111 @@ public class SqliteSpanStore implements SpanStore {
                 return deleted;
             } catch (SQLException e) {
                 throw new IllegalStateException("SQLite clearAll 失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    @Override
+    public void saveMinuteRollup(MinuteRollupPoint point) {
+        if (point == null || point.serviceName() == null || point.serviceName().isBlank()) {
+            return;
+        }
+        synchronized (lock) {
+            String sql = """
+                    INSERT INTO service_minute_rollup (
+                      minute_ms, service_name, env, span_count, error_count, duration_sum, max_duration, hist
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(minute_ms, service_name, env) DO UPDATE SET
+                      span_count = excluded.span_count,
+                      error_count = excluded.error_count,
+                      duration_sum = excluded.duration_sum,
+                      max_duration = excluded.max_duration,
+                      hist = excluded.hist
+                    """;
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setLong(1, point.minuteEpochMs());
+                ps.setString(2, point.serviceName());
+                ps.setString(3, point.env() == null ? "" : point.env());
+                ps.setLong(4, point.spanCount());
+                ps.setLong(5, point.errorCount());
+                ps.setLong(6, point.durationSum());
+                ps.setLong(7, point.maxDuration());
+                ps.setString(8, MinuteLatencyHistogram.encode(point.histogram()));
+                ps.executeUpdate();
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 写入分钟汇总失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    @Override
+    public List<MinuteRollupPoint> loadMinuteRollups() {
+        synchronized (lock) {
+            List<MinuteRollupPoint> out = new ArrayList<>();
+            String sql = """
+                    SELECT minute_ms, service_name, env, span_count, error_count, duration_sum, max_duration, hist
+                    FROM service_minute_rollup
+                    """;
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery(sql)) {
+                while (rs.next()) {
+                    String service = rs.getString(2);
+                    if (service == null || service.isBlank()) {
+                        continue;
+                    }
+                    out.add(new MinuteRollupPoint(
+                            rs.getLong(1),
+                            service,
+                            rs.getString(3) == null ? "" : rs.getString(3),
+                            rs.getLong(4),
+                            rs.getLong(5),
+                            rs.getLong(6),
+                            rs.getLong(7),
+                            MinuteLatencyHistogram.decode(rs.getString(8))));
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 读取分钟汇总失败: " + e.getMessage(), e);
+            }
+            return out;
+        }
+    }
+
+    @Override
+    public int purgeMinuteRollupsOlderThan(long cutoffEpochMs) {
+        synchronized (lock) {
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "DELETE FROM service_minute_rollup WHERE minute_ms < ?")) {
+                ps.setLong(1, cutoffEpochMs);
+                return ps.executeUpdate();
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 清理分钟汇总失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    @Override
+    public void clearMinuteRollups() {
+        synchronized (lock) {
+            try (Statement st = connection.createStatement()) {
+                st.executeUpdate("DELETE FROM service_minute_rollup");
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 清空分钟汇总失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    @Override
+    public int purgeMinuteRollupsByService(String serviceName) {
+        if (serviceName == null || serviceName.isBlank()) {
+            return 0;
+        }
+        synchronized (lock) {
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "DELETE FROM service_minute_rollup WHERE service_name = ?")) {
+                ps.setString(1, serviceName);
+                return ps.executeUpdate();
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 按服务清理分钟汇总失败: " + e.getMessage(), e);
             }
         }
     }

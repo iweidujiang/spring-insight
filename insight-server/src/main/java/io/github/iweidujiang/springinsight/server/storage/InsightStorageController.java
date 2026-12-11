@@ -1,6 +1,7 @@
 package io.github.iweidujiang.springinsight.server.storage;
 
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
+import io.github.iweidujiang.springinsight.storage.service.ServiceMinuteRollup;
 import io.github.iweidujiang.springinsight.storage.service.TraceSpanPersistenceService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,7 @@ public class InsightStorageController {
     private final TraceSpanPersistenceService persistenceService;
     private final InsightServerStorageProperties storageProperties;
     private final StorageTierService storageTierService;
+    private final ServiceMinuteRollup minuteRollup;
 
     /**
      * @return 容量与保留策略摘要
@@ -64,6 +66,9 @@ public class InsightStorageController {
                     : null);
         }
         body.put("tier", storageTierService.currentTierId());
+        body.put("minuteRollupEnabled", minuteRollup.isEnabled());
+        body.put("minuteRollupRetainHours", minuteRollup.retainHours());
+        body.put("minuteRollupPolicy", minuteRollup.policyText());
         List<Map<String, Object>> presets = new ArrayList<>();
         for (StorageTiers.Spec spec : StorageTiers.all()) {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -84,6 +89,23 @@ public class InsightStorageController {
      * @param request tier=small|medium
      * @return 裁剪结果；无法识别时 400
      */
+    /**
+     * 打开或关闭分钟汇总。关闭后仪表盘回到明细；已经记下的分钟还在，直到保留时间到期或清空全部。
+     *
+     * @param request enabled
+     * @return 当前开关和说明
+     */
+    @PostMapping("/minute-rollup")
+    public Map<String, Object> updateMinuteRollup(@RequestBody MinuteRollupRequest request) {
+        boolean enabled = request != null && Boolean.TRUE.equals(request.enabled());
+        minuteRollup.updateEnabled(enabled);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("minuteRollupEnabled", minuteRollup.isEnabled());
+        body.put("minuteRollupRetainHours", minuteRollup.retainHours());
+        body.put("minuteRollupPolicy", minuteRollup.policyText());
+        return body;
+    }
+
     @PostMapping("/tier")
     public ResponseEntity<?> applyTier(@RequestBody TierRequest request) {
         if (request == null || !StringUtils.hasText(request.tier())) {
@@ -152,6 +174,14 @@ public class InsightStorageController {
      * @param tier small 或 medium
      */
     public record TierRequest(String tier) {
+    }
+
+    /**
+     * 分钟汇总开关。
+     *
+     * @param enabled 是否打开
+     */
+    public record MinuteRollupRequest(Boolean enabled) {
     }
 
     /**

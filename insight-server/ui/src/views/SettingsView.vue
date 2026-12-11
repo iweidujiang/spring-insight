@@ -625,6 +625,20 @@
           <div class="si-settings__actions">
             <article class="si-settings__action">
               <div class="si-settings__action-copy">
+                <h4>分钟汇总</h4>
+                <p>{{ storage.minuteRollupPolicy }}</p>
+              </div>
+              <el-switch
+                :model-value="storage.minuteRollupEnabled"
+                :loading="savingRollup"
+                @change="onMinuteRollupChange"
+              />
+            </article>
+          </div>
+
+          <div class="si-settings__actions">
+            <article class="si-settings__action">
+              <div class="si-settings__action-copy">
                 <h4>清空全部</h4>
                 <p>删除当前已存的全部 Span。</p>
               </div>
@@ -880,6 +894,7 @@ const sloDraft = reactive<ServiceSlo>({
   windowHours: 720
 })
 const applyingTier = ref(false)
+const savingRollup = ref(false)
 const storage = reactive({
   mode: '',
   stored: 0,
@@ -891,6 +906,8 @@ const storage = reactive({
   filePath: '',
   sqlitePath: '',
   tier: '',
+  minuteRollupEnabled: false,
+  minuteRollupPolicy: '',
   presets: [] as Array<{
     id: 'small' | 'medium' | string
     title: string
@@ -1259,7 +1276,24 @@ async function refreshStorage() {
   storage.filePath = s.filePath || ''
   storage.sqlitePath = s.sqlitePath || ''
   storage.tier = s.tier || ''
+  storage.minuteRollupEnabled = !!s.minuteRollupEnabled
+  storage.minuteRollupPolicy = s.minuteRollupPolicy || ''
   storage.presets = Array.isArray(s.presets) ? s.presets : []
+}
+
+async function onMinuteRollupChange(enabled: string | number | boolean) {
+  const next = Boolean(enabled)
+  savingRollup.value = true
+  try {
+    const saved = await ApiService.setMinuteRollup(next)
+    storage.minuteRollupEnabled = !!saved.minuteRollupEnabled
+    storage.minuteRollupPolicy = saved.minuteRollupPolicy || storage.minuteRollupPolicy
+    showMsg(next ? '已打开分钟汇总。之后新上报的链路会计入。' : '已关闭分钟汇总。仪表盘改回按明细计算。', true)
+  } catch {
+    showMsg('分钟汇总没有保存成功', false)
+  } finally {
+    savingRollup.value = false
+  }
 }
 
 async function confirmApplyTier(preset: (typeof storage.presets)[number]) {

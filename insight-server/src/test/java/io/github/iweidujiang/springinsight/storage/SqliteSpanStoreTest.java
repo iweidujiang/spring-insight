@@ -132,4 +132,18 @@ class SqliteSpanStoreTest {
         assertEquals(2, store.listTraces(now - 60_000, null, "all", null, 0, null, 0, 20, "time_desc", null).size());
         assertEquals(1L, store.aggregateSnapshot(now - 60_000, now + 1_000, null, "dev").get(0).spanCount());
     }
+
+    @Test
+    void minuteRollupSurvivesReloadAndClears() {
+        long minute = System.currentTimeMillis() / 60_000L * 60_000L;
+        store.saveMinuteRollup(new MinuteRollupPoint(minute, "order", "", 2L, 1L, 30L, 20L, new long[]{0L, 2L}));
+        store.close();
+        store = new SqliteSpanStore(properties, new ObjectMapper());
+        List<MinuteRollupPoint> loaded = store.loadMinuteRollups();
+        assertEquals(1, loaded.size());
+        assertEquals("order", loaded.get(0).serviceName());
+        assertEquals(2L, loaded.get(0).spanCount());
+        store.clearMinuteRollups();
+        assertTrue(store.loadMinuteRollups().isEmpty());
+    }
 }

@@ -44,6 +44,10 @@ public class InsightRuntimeSettings {
      * 已套用的存储档位。缺省为 null，表示沿用启动配置。
      */
     private StorageTier storageTier;
+    /**
+     * 控制台是否打开分钟汇总。缺省为 null，表示沿用启动配置。
+     */
+    private Boolean minuteRollupEnabled;
 
     /**
      * 控制台套用的容量档位（重启后仍生效，直到再改）。

@@ -136,7 +136,7 @@ Spring Boot **2.7.x** 请使用 Boot2 坐标（`spring-insight-agent-starter-boo
 | 能力 | 说明 |
 |------|------|
 | HTTP 采集 | Feign、WebClient、Gateway、RestTemplate、RestClient 等；跨服务透传 Trace |
-| 仪表盘 | KPI、时段摘要、健康 / 慢服务、库与缓存卡片、最近请求；无数据时有接入引导 |
+| 仪表盘 | KPI、时段摘要、健康 / 慢服务、库与缓存卡片、最近请求；无数据时有接入引导。明细太多或已被清掉时，可在设置里打开分钟汇总，错误率和 p95 仍能看，并标明是汇总 |
 | 服务拓扑 | 依赖关系与健康分着色；可选环形 / 力导向 / 层次布局，可按调用量过滤弱边；库、缓存和 Rabbit 目的地不进拓扑，Kafka Topic 以消息节点显示 |
 | 链路追踪 | 列表筛选、瀑布图（关键路径、SQL 预览、异常高亮）；可复制含筛选的分享链接；可对比两条 Trace、下载脱敏排障包 |
 | 数据库 / 缓存 / 消息 | JDBC / Redis / Rabbit / Kafka 追踪（默认关）；SQL 指纹与缓存按命令汇总；侧栏「消息」分开看 Rabbit 目的地和 Kafka Topic；均可与链路互相跳转 |

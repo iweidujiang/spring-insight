@@ -27,6 +27,7 @@ public class SpanRetentionScheduler {
 
     private final SpanStore spanStore;
     private final InsightServerStorageProperties properties;
+    private final ServiceMinuteRollup minuteRollup;
 
     private ScheduledExecutorService scheduler;
 
@@ -67,6 +68,10 @@ public class SpanRetentionScheduler {
 
     private void vacuumSafe() {
         try {
+            int droppedMinutes = minuteRollup.purgeExpired();
+            if (droppedMinutes > 0) {
+                log.info("[存储] 分钟汇总已删掉 {} 格过期数据", droppedMinutes);
+            }
             int hours = properties.getRetention().getMaxAgeHours();
             if (hours <= 0) {
                 return;
