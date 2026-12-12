@@ -8,6 +8,7 @@ import io.github.iweidujiang.springinsight.storage.QueryWindow;
 import io.github.iweidujiang.springinsight.storage.SqlFingerprintNormalizer;
 import io.github.iweidujiang.springinsight.storage.impl.TraceSummaryCalculator;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
+import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -540,6 +542,8 @@ public class TraceSpanPersistenceService {
      * JDBC 追踪汇总，可按环境过滤。
      *
      * @param env 环境名；空白表示不限
+     * 明细超过全量查询上限时不装入整表，只扫 JDBC 并在结果里标明 {@code aggregated=true}。
+     *
      * @return hours / from / to / kpis / byRemote / byFingerprint / recent
      */
     public Map<String, Object> getJdbcSummary(QueryWindow window, String serviceName, int recentLimit, String env) {
@@ -547,200 +551,258 @@ public class TraceSpanPersistenceService {
         String svc = serviceName != null ? serviceName.trim() : "";
         String wanted = SpanEnv.normalize(env);
         int recentMax = Math.max(1, Math.min(recentLimit, 200));
+        JdbcRollup rollup = new JdbcRollup(recentMax);
+        boolean aggregated = isOverSnapshotBudget();
+        if (aggregated) {
+            spanStore.visitJdbcSpans(w.fromInclusiveMs(), w.toExclusiveMs(), svc, wanted, rollup::add);
+        } else {
+            for (TraceSpan s : heavySnapshot()) {
+                if (s == null || !isJdbcComponent(s)) {
+                    continue;
+                }
+                if (!SpanEnv.matches(s, wanted)) {
+                    continue;
+                }
+                if (!w.contains(n(s.getStartTime()))) {
+                    continue;
+                }
+                if (!svc.isEmpty() && (s.getServiceName() == null || !svc.equals(s.getServiceName()))) {
+                    continue;
+                }
+                rollup.add(sliceOf(s));
+            }
+        }
+        Map<String, Object> body = rollup.toBody(w, svc);
+        if (aggregated) {
+            body.put("aggregated", true);
+        }
+        return body;
+    }
 
-        List<Long> durations = new ArrayList<>();
-        long errorCount = 0L;
-        long slowCount = 0L;
-        Map<String, long[]> byRemoteAgg = new HashMap<>(); // [count, err, slow, durSum]
-        Map<String, Long> byRemoteMax = new HashMap<>();
-        // fingerprint|remote → durations / err / sample
-        Map<String, List<Long>> fpDurations = new HashMap<>();
-        Map<String, long[]> fpErrSlow = new HashMap<>(); // [err, slow]
-        Map<String, TraceSpan> fpSample = new HashMap<>();
-        Map<String, String> fpText = new HashMap<>();
-        Map<String, String> fpRemote = new HashMap<>();
-        Map<String, String> fpType = new HashMap<>();
-        List<TraceSpan> jdbcSpans = new ArrayList<>();
+    /**
+     * 把一条 JDBC Span 收成汇总行。耗时与慢查询标记与原先逐条扫描一致。
+     *
+     * @param span JDBC Span
+     * @return 汇总用的一行
+     */
+    private static JdbcSpanSlice sliceOf(TraceSpan span) {
+        long dur = n(span.getDurationMs());
+        if (dur <= 0 && span.getEndTime() != null) {
+            dur = Math.max(0L, n(span.getEndTime()) - n(span.getStartTime()));
+        }
+        return new JdbcSpanSlice(
+                span.getTraceId(),
+                span.getSpanId(),
+                span.getServiceName(),
+                span.getOperationName(),
+                span.getRemoteService(),
+                n(span.getStartTime()),
+                Math.max(0L, dur),
+                isError(span),
+                isJdbcSlow(span),
+                span.getSuccess(),
+                span.getStatusCode(),
+                span.getErrorCode(),
+                tagValue(span, "db.sql"),
+                tagValue(span, "db.sql_type"));
+    }
 
-        for (TraceSpan s : heavySnapshot()) {
-            if (s == null || !isJdbcComponent(s)) {
-                continue;
+    /**
+     * 数据库页的累加器。样例只留有限条，指纹最多 50 条。
+     */
+    private static final class JdbcRollup {
+        private final int recentMax;
+        private final List<Long> durations = new ArrayList<>();
+        private long errorCount;
+        private long slowCount;
+        private final Map<String, long[]> byRemoteAgg = new HashMap<>();
+        private final Map<String, Long> byRemoteMax = new HashMap<>();
+        private final Map<String, List<Long>> fpDurations = new HashMap<>();
+        private final Map<String, long[]> fpErrSlow = new HashMap<>();
+        private final Map<String, JdbcSpanSlice> fpSample = new HashMap<>();
+        private final Map<String, String> fpText = new HashMap<>();
+        private final Map<String, String> fpRemote = new HashMap<>();
+        private final Map<String, String> fpType = new HashMap<>();
+        private final PriorityQueue<JdbcSpanSlice> recent = new PriorityQueue<>(
+                java.util.Comparator.comparingLong(JdbcSpanSlice::startTime));
+
+        private JdbcRollup(int recentMax) {
+            this.recentMax = recentMax;
+        }
+
+        /**
+         * 计入一条 JDBC 调用。
+         *
+         * @param slice 汇总行；空则忽略
+         */
+        private void add(JdbcSpanSlice slice) {
+            if (slice == null) {
+                return;
             }
-            if (!SpanEnv.matches(s, wanted)) {
-                continue;
-            }
-            if (!w.contains(n(s.getStartTime()))) {
-                continue;
-            }
-            if (!svc.isEmpty() && (s.getServiceName() == null || !svc.equals(s.getServiceName()))) {
-                continue;
-            }
-            long dur = n(s.getDurationMs());
-            if (dur <= 0 && s.getEndTime() != null) {
-                dur = Math.max(0L, n(s.getEndTime()) - n(s.getStartTime()));
-            }
-            dur = Math.max(0L, dur);
+            long dur = Math.max(0L, slice.durationMs());
             durations.add(dur);
-            boolean err = isError(s);
-            if (err) {
+            if (slice.error()) {
                 errorCount++;
             }
-            boolean slow = isJdbcSlow(s);
-            if (slow) {
+            if (slice.slow()) {
                 slowCount++;
             }
-            String remote = s.getRemoteService();
+            String remote = slice.remoteService();
             if (remote == null || remote.isBlank()) {
                 remote = "(unknown)";
             }
-            long[] a = byRemoteAgg.computeIfAbsent(remote, x -> new long[]{0L, 0L, 0L, 0L});
-            a[0]++;
-            if (err) {
-                a[1]++;
+            long[] counts = byRemoteAgg.computeIfAbsent(remote, key -> new long[]{0L, 0L, 0L, 0L});
+            counts[0]++;
+            if (slice.error()) {
+                counts[1]++;
             }
-            if (slow) {
-                a[2]++;
+            if (slice.slow()) {
+                counts[2]++;
             }
-            a[3] += dur;
+            counts[3] += dur;
             byRemoteMax.merge(remote, dur, Math::max);
 
-            String rawSql = tagValue(s, "db.sql");
-            String fingerprint = SqlFingerprintNormalizer.normalize(rawSql);
+            String fingerprint = SqlFingerprintNormalizer.normalize(slice.sql());
             if (!fingerprint.isEmpty()) {
                 String key = fingerprint + "\0" + remote;
-                fpDurations.computeIfAbsent(key, x -> new ArrayList<>()).add(dur);
-                long[] es = fpErrSlow.computeIfAbsent(key, x -> new long[]{0L, 0L});
-                if (err) {
-                    es[0]++;
+                fpDurations.computeIfAbsent(key, ignored -> new ArrayList<>()).add(dur);
+                long[] errSlow = fpErrSlow.computeIfAbsent(key, ignored -> new long[]{0L, 0L});
+                if (slice.error()) {
+                    errSlow[0]++;
                 }
-                if (slow) {
-                    es[1]++;
+                if (slice.slow()) {
+                    errSlow[1]++;
                 }
-                fpSample.putIfAbsent(key, s);
+                fpSample.putIfAbsent(key, slice);
                 fpText.putIfAbsent(key, fingerprint);
                 fpRemote.putIfAbsent(key, remote);
-                String type = tagValue(s, "db.sql_type");
+                String type = slice.sqlType();
                 if (type == null || type.isBlank()) {
                     type = SqlFingerprintNormalizer.sqlType(fingerprint);
                 }
                 fpType.putIfAbsent(key, type == null ? "" : type);
             }
-            jdbcSpans.add(s);
+            recent.add(slice);
+            while (recent.size() > recentMax) {
+                recent.poll();
+            }
         }
 
-        Map<String, Object> kpis = new LinkedHashMap<>();
-        kpis.put("spanCount", durations.size());
-        kpis.put("errorCount", errorCount);
-        kpis.put("slowCount", slowCount);
-        if (durations.isEmpty()) {
-            kpis.put("avgMs", 0.0);
-            kpis.put("p95Ms", 0L);
-            kpis.put("maxMs", 0L);
-        } else {
-            List<Long> sorted = new ArrayList<>(durations);
-            sorted.sort(Long::compareTo);
-            long sum = 0L;
-            for (Long d : sorted) {
-                sum += d;
+        /**
+         * @param window 观测窗
+         * @param serviceName 服务筛选，可为空
+         * @return 与数据库页约定的响应
+         */
+        private Map<String, Object> toBody(QueryWindow window, String serviceName) {
+            Map<String, Object> kpis = new LinkedHashMap<>();
+            kpis.put("spanCount", durations.size());
+            kpis.put("errorCount", errorCount);
+            kpis.put("slowCount", slowCount);
+            if (durations.isEmpty()) {
+                kpis.put("avgMs", 0.0);
+                kpis.put("p95Ms", 0L);
+                kpis.put("maxMs", 0L);
+            } else {
+                List<Long> sorted = new ArrayList<>(durations);
+                sorted.sort(Long::compareTo);
+                long sum = 0L;
+                for (Long duration : sorted) {
+                    sum += duration;
+                }
+                kpis.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
+                kpis.put("p95Ms", percentile(sorted, 0.95));
+                kpis.put("maxMs", sorted.get(sorted.size() - 1));
             }
-            kpis.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
-            kpis.put("p95Ms", percentile(sorted, 0.95));
-            kpis.put("maxMs", sorted.get(sorted.size() - 1));
-        }
 
-        List<Map<String, Object>> byRemote = new ArrayList<>();
-        for (Map.Entry<String, long[]> e : byRemoteAgg.entrySet()) {
-            long cnt = e.getValue()[0];
-            if (cnt <= 0) {
-                continue;
+            List<Map<String, Object>> byRemote = new ArrayList<>();
+            for (Map.Entry<String, long[]> entry : byRemoteAgg.entrySet()) {
+                long count = entry.getValue()[0];
+                if (count <= 0) {
+                    continue;
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("remoteService", entry.getKey());
+                row.put("callCount", count);
+                row.put("errorCount", entry.getValue()[1]);
+                row.put("slowCount", entry.getValue()[2]);
+                row.put("avgMs", Math.round((entry.getValue()[3] / (double) count) * 100.0) / 100.0);
+                row.put("maxMs", byRemoteMax.getOrDefault(entry.getKey(), 0L));
+                byRemote.add(row);
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("remoteService", e.getKey());
-            row.put("callCount", cnt);
-            row.put("errorCount", e.getValue()[1]);
-            row.put("slowCount", e.getValue()[2]);
-            row.put("avgMs", Math.round((e.getValue()[3] / (double) cnt) * 100.0) / 100.0);
-            row.put("maxMs", byRemoteMax.getOrDefault(e.getKey(), 0L));
-            byRemote.add(row);
-        }
-        byRemote.sort((a, b) -> Long.compare(
-                ((Number) b.get("callCount")).longValue(),
-                ((Number) a.get("callCount")).longValue()));
+            byRemote.sort((left, right) -> Long.compare(
+                    ((Number) right.get("callCount")).longValue(),
+                    ((Number) left.get("callCount")).longValue()));
 
-        List<Map<String, Object>> byFingerprint = new ArrayList<>();
-        for (Map.Entry<String, List<Long>> e : fpDurations.entrySet()) {
-            String key = e.getKey();
-            List<Long> durs = e.getValue();
-            if (durs == null || durs.isEmpty()) {
-                continue;
+            List<Map<String, Object>> byFingerprint = new ArrayList<>();
+            for (Map.Entry<String, List<Long>> entry : fpDurations.entrySet()) {
+                String key = entry.getKey();
+                List<Long> values = entry.getValue();
+                if (values == null || values.isEmpty()) {
+                    continue;
+                }
+                List<Long> sorted = new ArrayList<>(values);
+                sorted.sort(Long::compareTo);
+                long sum = 0L;
+                for (Long duration : sorted) {
+                    sum += duration;
+                }
+                long[] errSlow = fpErrSlow.getOrDefault(key, new long[]{0L, 0L});
+                JdbcSpanSlice sample = fpSample.get(key);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("fingerprint", fpText.getOrDefault(key, ""));
+                row.put("sqlType", fpType.getOrDefault(key, ""));
+                row.put("remoteService", fpRemote.getOrDefault(key, ""));
+                row.put("callCount", (long) sorted.size());
+                row.put("errorCount", errSlow[0]);
+                row.put("slowCount", errSlow[1]);
+                row.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
+                row.put("p95Ms", percentile(sorted, 0.95));
+                row.put("maxMs", sorted.get(sorted.size() - 1));
+                if (sample != null) {
+                    row.put("sampleSql", sample.sql());
+                    row.put("sampleTraceId", sample.traceId());
+                    row.put("sampleSpanId", sample.spanId());
+                    row.put("sampleServiceName", sample.serviceName());
+                }
+                byFingerprint.add(row);
             }
-            List<Long> sorted = new ArrayList<>(durs);
-            sorted.sort(Long::compareTo);
-            long sum = 0L;
-            for (Long d : sorted) {
-                sum += d;
+            byFingerprint.sort((left, right) -> Long.compare(
+                    ((Number) right.get("p95Ms")).longValue(),
+                    ((Number) left.get("p95Ms")).longValue()));
+            if (byFingerprint.size() > 50) {
+                byFingerprint = new ArrayList<>(byFingerprint.subList(0, 50));
             }
-            long[] es = fpErrSlow.getOrDefault(key, new long[]{0L, 0L});
-            TraceSpan sample = fpSample.get(key);
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("fingerprint", fpText.getOrDefault(key, ""));
-            row.put("sqlType", fpType.getOrDefault(key, ""));
-            row.put("remoteService", fpRemote.getOrDefault(key, ""));
-            row.put("callCount", (long) sorted.size());
-            row.put("errorCount", es[0]);
-            row.put("slowCount", es[1]);
-            row.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
-            row.put("p95Ms", percentile(sorted, 0.95));
-            row.put("maxMs", sorted.get(sorted.size() - 1));
-            if (sample != null) {
-                row.put("sampleSql", tagValue(sample, "db.sql"));
-                row.put("sampleTraceId", sample.getTraceId());
-                row.put("sampleSpanId", sample.getSpanId());
-                row.put("sampleServiceName", sample.getServiceName());
-            }
-            byFingerprint.add(row);
-        }
-        byFingerprint.sort((a, b) -> Long.compare(
-                ((Number) b.get("p95Ms")).longValue(),
-                ((Number) a.get("p95Ms")).longValue()));
-        if (byFingerprint.size() > 50) {
-            byFingerprint = new ArrayList<>(byFingerprint.subList(0, 50));
-        }
 
-        jdbcSpans.sort((a, b) -> Long.compare(n(b.getStartTime()), n(a.getStartTime())));
-        List<Map<String, Object>> recent = new ArrayList<>();
-        int n = Math.min(recentMax, jdbcSpans.size());
-        for (int i = 0; i < n; i++) {
-            TraceSpan s = jdbcSpans.get(i);
-            long dur = n(s.getDurationMs());
-            if (dur <= 0 && s.getEndTime() != null) {
-                dur = Math.max(0L, n(s.getEndTime()) - n(s.getStartTime()));
+            List<JdbcSpanSlice> newest = new ArrayList<>(recent);
+            newest.sort((left, right) -> Long.compare(right.startTime(), left.startTime()));
+            List<Map<String, Object>> recentRows = new ArrayList<>();
+            for (JdbcSpanSlice slice : newest) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("traceId", slice.traceId());
+                row.put("spanId", slice.spanId());
+                row.put("serviceName", slice.serviceName());
+                row.put("operationName", slice.operationName());
+                row.put("remoteService", slice.remoteService());
+                row.put("startTime", slice.startTime());
+                row.put("durationMs", Math.max(0L, slice.durationMs()));
+                row.put("statusCode", slice.statusCode());
+                row.put("errorCode", slice.errorCode());
+                row.put("success", slice.success());
+                row.put("slow", slice.slow());
+                row.put("sqlType", slice.sqlType());
+                row.put("sql", slice.sql());
+                recentRows.add(row);
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("traceId", s.getTraceId());
-            row.put("spanId", s.getSpanId());
-            row.put("serviceName", s.getServiceName());
-            row.put("operationName", s.getOperationName());
-            row.put("remoteService", s.getRemoteService());
-            row.put("startTime", s.getStartTime());
-            row.put("durationMs", Math.max(0L, dur));
-            row.put("statusCode", s.getStatusCode());
-            row.put("errorCode", s.getErrorCode());
-            row.put("success", s.getSuccess());
-            row.put("slow", isJdbcSlow(s));
-            row.put("sqlType", tagValue(s, "db.sql_type"));
-            row.put("sql", tagValue(s, "db.sql"));
-            recent.add(row);
-        }
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        putWindowEcho(body, w);
-        body.put("serviceName", svc);
-        body.put("kpis", kpis);
-        body.put("byRemote", byRemote);
-        body.put("byFingerprint", byFingerprint);
-        body.put("recent", recent);
-        return body;
+            Map<String, Object> body = new LinkedHashMap<>();
+            putWindowEcho(body, window);
+            body.put("serviceName", serviceName);
+            body.put("kpis", kpis);
+            body.put("byRemote", byRemote);
+            body.put("byFingerprint", byFingerprint);
+            body.put("recent", recentRows);
+            return body;
+        }
     }
 
     /**

@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -193,6 +194,53 @@ class TraceListFilterTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> fk = (Map<String, Object>) filtered.get("kpis");
         assertEquals(2, ((Number) fk.get("spanCount")).intValue());
+        assertNotEquals(Boolean.TRUE, all.get("aggregated"));
+    }
+
+    @Test
+    void jdbcSummary_overBudgetStillAggregatesByFingerprint() {
+        long now = System.currentTimeMillis();
+        TraceSpan http = span("provider", "t-http", "GET /api/jdbc/slow", true, now - 2_000, 100);
+        http.setComponent("Servlet");
+
+        TraceSpan slow = span("provider", "t-jdbc", "DB CALL", true, now - 1_000, 600);
+        slow.setComponent("JDBC");
+        slow.setRemoteService("h2:mem:boot2_provider_demo");
+        slow.setTags(Map.of("db.slow", "true", "db.sql_type", "CALL", "db.sql", "CALL SLEEP_MS(600)"));
+
+        TraceSpan err = span("provider", "t-jdbc-err", "DB SELECT", false, now - 500, 20);
+        err.setComponent("JDBC");
+        err.setRemoteService("h2:mem:boot2_provider_demo");
+        err.setTags(Map.of("db.sql_type", "SELECT", "db.sql", "SELECT * FROM missing"));
+
+        InsightServerStorageProperties storage = new InsightServerStorageProperties();
+        storage.setSnapshotQueryMaxSpans(1);
+        InMemorySpanStore store = new InMemorySpanStore(storage, "memory");
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, storage);
+        persistence.saveTraceSpans(List.of(http, slow, err));
+
+        Map<String, Object> all = persistence.getJdbcSummary(24, null, 1);
+        assertEquals(Boolean.TRUE, all.get("aggregated"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(2, ((Number) kpis.get("spanCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("errorCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("slowCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> recent = (List<Map<String, Object>>) all.get("recent");
+        assertEquals(1, recent.size());
+        assertEquals("SELECT * FROM missing", recent.get(0).get("sql"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byFingerprint = (List<Map<String, Object>>) all.get("byFingerprint");
+        assertTrue(byFingerprint.stream().anyMatch(row ->
+                String.valueOf(row.get("fingerprint")).contains("SLEEP_MS")));
+
+        Map<String, Object> filtered = persistence.getJdbcSummary(24, "other", 10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> filteredKpis = (Map<String, Object>) filtered.get("kpis");
+        assertEquals(0, ((Number) filteredKpis.get("spanCount")).intValue());
     }
 
     @Test

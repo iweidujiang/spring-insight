@@ -659,6 +659,8 @@ export class ApiService {
       sqlType: string | null
       sql: string | null
     }>
+    /** 明细太多时为 true：次数和指纹来自汇总，样例不是全部调用 */
+    aggregated?: boolean
   }> {
     const w = asObservationWindow(hours, 24)
     const qs = new URLSearchParams({
@@ -729,7 +731,8 @@ export class ApiService {
             sqlType: row.sqlType ?? row.sql_type ?? null,
             sql: row.sql ?? null
           }))
-        : []
+        : [],
+      aggregated: raw?.aggregated === true
     }
   }
 

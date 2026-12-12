@@ -4,6 +4,7 @@ import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
 import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
+import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -133,6 +135,69 @@ public class InMemorySpanStore implements SpanStore {
         synchronized (lock) {
             return DependencyEdgeCalculator.fromSpans(spansInEnv(env), fromInclusiveMs, toExclusiveMs);
         }
+    }
+
+    /**
+     * 在已有列表上挑出 JDBC 调用，不另复制整表。
+     */
+    @Override
+    public void visitJdbcSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                               Consumer<JdbcSpanSlice> consumer) {
+        if (consumer == null) {
+            return;
+        }
+        String filter = service == null ? "" : service.trim();
+        String wanted = SpanEnv.normalize(env);
+        synchronized (lock) {
+            for (TraceSpan span : spans) {
+                if (!isJdbc(span)) {
+                    continue;
+                }
+                long start = n(span.getStartTime());
+                if (fromInclusiveMs > 0L && start < fromInclusiveMs) {
+                    continue;
+                }
+                if (toExclusiveMs > 0L && start >= toExclusiveMs) {
+                    continue;
+                }
+                if (!filter.isEmpty() && (span.getServiceName() == null || !filter.equals(span.getServiceName()))) {
+                    continue;
+                }
+                if (!SpanEnv.matches(span, wanted)) {
+                    continue;
+                }
+                Map<String, String> tags = span.getTags();
+                String sql = tags == null ? null : tags.get("db.sql");
+                String sqlType = tags == null ? null : tags.get("db.sql_type");
+                boolean slow = tags != null && "true".equalsIgnoreCase(tags.get("db.slow"));
+                consumer.accept(new JdbcSpanSlice(
+                        span.getTraceId(),
+                        span.getSpanId(),
+                        span.getServiceName(),
+                        span.getOperationName(),
+                        span.getRemoteService(),
+                        start,
+                        ServiceAggregateCalculator.durationOf(span),
+                        ServiceAggregateCalculator.isError(span),
+                        slow,
+                        span.getSuccess(),
+                        span.getStatusCode(),
+                        span.getErrorCode(),
+                        sql,
+                        sqlType));
+            }
+        }
+    }
+
+    /**
+     * @param span 候选
+     * @return component 是否为 JDBC
+     */
+    private static boolean isJdbc(TraceSpan span) {
+        if (span == null || span.getComponent() == null) {
+            return false;
+        }
+        return "JDBC".equalsIgnoreCase(span.getComponent().trim());
     }
 
     @Override

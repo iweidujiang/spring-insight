@@ -7,6 +7,7 @@ import io.github.iweidujiang.springinsight.storage.MinuteLatencyHistogram;
 import io.github.iweidujiang.springinsight.storage.MinuteRollupPoint;
 import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
+import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * sqlite 模式：JSON 行存 + 索引，重启可恢复。
@@ -134,6 +136,16 @@ public class SqliteSpanStore implements SpanStore {
                         """);
             } catch (SQLException e) {
                 log.debug("[存储] sqlite 回填 env 跳过: {}", e.getMessage());
+            }
+            try {
+                st.execute("""
+                        UPDATE spans
+                        SET component = json_extract(payload, '$.component')
+                        WHERE (component IS NULL OR component = '')
+                          AND json_extract(payload, '$.component') IS NOT NULL
+                        """);
+            } catch (SQLException e) {
+                log.debug("[存储] sqlite 回填 component 跳过: {}", e.getMessage());
             }
         }
     }
@@ -320,6 +332,92 @@ public class SqliteSpanStore implements SpanStore {
             }
             return out;
         }
+    }
+
+    /**
+     * 只读 JDBC 行上的汇总字段，不把整行 JSON 反序列化成 Span。
+     */
+    @Override
+    public void visitJdbcSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                               Consumer<JdbcSpanSlice> consumer) {
+        if (consumer == null) {
+            return;
+        }
+        String filter = service == null ? "" : service.trim();
+        String wanted = SpanEnv.normalize(env);
+        long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        String serviceClause = filter.isEmpty() ? "" : " AND service_name = ? ";
+        String envClause = wanted.isEmpty() ? "" : " AND env = ? ";
+        String sql = """
+                SELECT trace_id, span_id, service_name,
+                       json_extract(payload, '$.operationName'),
+                       remote_service, start_time, duration_ms, error,
+                       json_extract(payload, '$.success'),
+                       json_extract(payload, '$.statusCode'),
+                       json_extract(payload, '$.errorCode'),
+                       json_extract(payload, '$.tags."db.sql"'),
+                       json_extract(payload, '$.tags."db.sql_type"'),
+                       json_extract(payload, '$.tags."db.slow"')
+                FROM spans
+                WHERE UPPER(TRIM(COALESCE(component, ''))) = 'JDBC'
+                  AND start_time >= ?
+                """ + upperBound + serviceClause + envClause;
+        synchronized (lock) {
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                int idx = 1;
+                ps.setLong(idx++, sinceEpoch);
+                if (toExclusiveMs > 0L) {
+                    ps.setLong(idx++, toExclusiveMs);
+                }
+                if (!filter.isEmpty()) {
+                    ps.setString(idx++, filter);
+                }
+                if (!wanted.isEmpty()) {
+                    ps.setString(idx, wanted);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        consumer.accept(new JdbcSpanSlice(
+                                rs.getString(1),
+                                rs.getString(2),
+                                rs.getString(3),
+                                rs.getString(4),
+                                rs.getString(5),
+                                rs.getLong(6),
+                                rs.getLong(7),
+                                rs.getInt(8) != 0,
+                                "true".equalsIgnoreCase(rs.getString(14)),
+                                readJsonBoolean(rs.getString(9)),
+                                rs.getString(10),
+                                rs.getString(11),
+                                rs.getString(12),
+                                rs.getString(13)));
+                    }
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite JDBC 汇总失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    /**
+     * SQLite 取出的 JSON 布尔：true/1 为真，false/0 为假，空为未知。
+     *
+     * @param raw json_extract 的文本
+     * @return 成功标记
+     */
+    private static Boolean readJsonBoolean(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        if ("1".equals(raw) || "true".equalsIgnoreCase(raw)) {
+            return Boolean.TRUE;
+        }
+        if ("0".equals(raw) || "false".equalsIgnoreCase(raw)) {
+            return Boolean.FALSE;
+        }
+        return null;
     }
 
     @Override

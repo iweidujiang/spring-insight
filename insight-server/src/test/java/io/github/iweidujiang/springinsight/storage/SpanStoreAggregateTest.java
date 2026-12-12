@@ -5,6 +5,7 @@ import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
 import io.github.iweidujiang.springinsight.storage.impl.InMemorySpanStore;
 import io.github.iweidujiang.springinsight.storage.impl.SqliteSpanStore;
+import io.github.iweidujiang.springinsight.storage.service.TraceSpanPersistenceService;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,6 +49,55 @@ class SpanStoreAggregateTest {
             assertEquals(100L, demo.maxDuration());
             assertEquals(1, demo.errorCount());
             assertTrue(demo.p95Duration() >= demo.p50Duration());
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    void sqliteJdbcSummaryOverBudgetKeepsFingerprint() {
+        SqliteSpanStore store = sqlite(100);
+        try {
+            long now = System.currentTimeMillis();
+            TraceSpan http = new TraceSpan();
+            http.setServiceName("provider");
+            http.setTraceId("t-http");
+            http.setSpanId("t-http-root");
+            http.setComponent("Servlet");
+            http.setOperationName("GET /api");
+            http.setSuccess(true);
+            http.setStartTime(now - 2_000L);
+            http.setDurationMs(30L);
+
+            TraceSpan jdbc = new TraceSpan();
+            jdbc.setServiceName("provider");
+            jdbc.setTraceId("t-jdbc");
+            jdbc.setSpanId("t-jdbc-root");
+            jdbc.setComponent("JDBC");
+            jdbc.setRemoteService("h2:mem:demo");
+            jdbc.setOperationName("DB SELECT");
+            jdbc.setSuccess(true);
+            jdbc.setStartTime(now - 1_000L);
+            jdbc.setDurationMs(40L);
+            jdbc.setTags(Map.of("db.sql", "select 1 from orders", "db.sql_type", "SELECT"));
+            store.saveAll(List.of(http, jdbc));
+
+            InsightServerStorageProperties budget = props(100);
+            budget.setSnapshotQueryMaxSpans(1);
+            TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, budget);
+            Map<String, Object> body = persistence.getJdbcSummary(24, null, 10);
+            assertEquals(Boolean.TRUE, body.get("aggregated"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> kpis = (Map<String, Object>) body.get("kpis");
+            assertEquals(1, ((Number) kpis.get("spanCount")).intValue());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> fingerprints = (List<Map<String, Object>>) body.get("byFingerprint");
+            assertTrue(fingerprints.stream().anyMatch(row ->
+                    String.valueOf(row.get("fingerprint")).toLowerCase().contains("select")));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> recent = (List<Map<String, Object>>) body.get("recent");
+            assertEquals(1, recent.size());
+            assertEquals("DB SELECT", recent.get(0).get("operationName"));
         } finally {
             store.close();
         }

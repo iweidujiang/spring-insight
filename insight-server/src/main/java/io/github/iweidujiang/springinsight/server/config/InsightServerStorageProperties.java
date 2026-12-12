@@ -29,8 +29,8 @@ public class InsightServerStorageProperties {
     private int maxSpans = 50_000;
 
     /**
-     * 全量快照类查询允许的最大持有条数；超过后拒绝需扫全表 payload 的路径，
-     * 拓扑依赖 / 错误拆解 / 时段汇总 / 延迟与按服务计数尽量改走聚合或仅扫错误行。
+     * 全量快照类查询允许的最大持有条数；超过后拒绝仍需扫全表的路径。
+     * 数据库页改为只扫 JDBC 并汇总。拓扑依赖 / 错误拆解 / 时段汇总尽量走聚合或仅扫错误行。
      * {@code 0} 表示不限制。
      */
     private int snapshotQueryMaxSpans = 20_000;

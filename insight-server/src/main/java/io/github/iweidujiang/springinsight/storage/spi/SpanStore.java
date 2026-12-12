@@ -6,6 +6,7 @@ import org.springframework.lang.Nullable;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Span 存储 SPI：写入与原始读取；聚合查询由 {@code TraceSpanPersistenceService} 基于 snapshot 完成。
@@ -124,6 +125,19 @@ public interface SpanStore {
      * @return 错误 Span 列表
      */
     List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs, @Nullable String env);
+
+    /**
+     * 只扫 JDBC 调用，逐条交给 {@code consumer}。不复制整表快照。
+     *
+     * @param fromInclusiveMs 起始（含）；{@code <=0} 不限
+     * @param toExclusiveMs   结束（不含）；{@code <=0} 不限
+     * @param service         执行 SQL 的服务；空白表示不限
+     * @param env             环境名；空白表示不限
+     * @param consumer        每条 JDBC 调用一次；为空则忽略
+     */
+    void visitJdbcSpans(long fromInclusiveMs, long toExclusiveMs,
+                        @Nullable String service, @Nullable String env,
+                        @Nullable Consumer<JdbcSpanSlice> consumer);
 
     /**
      * 已上报过的环境名（去重、排序）。没有环境名的 Span 不计入。

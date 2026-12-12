@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
+import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -14,6 +15,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -102,6 +104,12 @@ public class FileSpanStore implements SpanStore {
     @Override
     public List<DependencyEdgeAggregate> aggregateDependencies(long fromInclusiveMs, long toExclusiveMs, String env) {
         return memory.aggregateDependencies(fromInclusiveMs, toExclusiveMs, env);
+    }
+
+    @Override
+    public void visitJdbcSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                               Consumer<JdbcSpanSlice> consumer) {
+        memory.visitJdbcSpans(fromInclusiveMs, toExclusiveMs, service, env, consumer);
     }
 
     @Override
