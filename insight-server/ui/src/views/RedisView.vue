@@ -25,6 +25,9 @@
     <SiLoading v-if="loading" text="正在加载 Redis 汇总…" />
 
     <template v-else-if="summary">
+      <SiAlert v-if="summary.aggregated" tone="info" class="si-redis__alert">
+        调用记录太多，这一页按命令和实例汇总，没有把全部调用装进来。次数、错误和耗时仍可用；下面的样例只保留一部分。
+      </SiAlert>
       <section class="si-redis-kpis" aria-label="关键指标">
         <div class="si-redis-kpi">
           <div class="si-redis-kpi__label">Redis Span</div>

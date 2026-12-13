@@ -790,6 +790,8 @@ export class ApiService {
       command: string | null
       key: string | null
     }>
+    /** 明细太多时为 true：次数和命令来自汇总，样例不是全部调用 */
+    aggregated?: boolean
   }> {
     const qs = new URLSearchParams({
       recentLimit: String(recentLimit)
@@ -857,7 +859,8 @@ export class ApiService {
         : Array.isArray(raw.by_command)
           ? raw.by_command.map(mapCommand)
           : [],
-      recent: Array.isArray(raw.recent) ? raw.recent.map(mapRecent) : []
+      recent: Array.isArray(raw.recent) ? raw.recent.map(mapRecent) : [],
+      aggregated: raw?.aggregated === true
     }
   }
 

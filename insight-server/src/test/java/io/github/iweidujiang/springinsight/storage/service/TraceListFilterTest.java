@@ -306,6 +306,53 @@ class TraceListFilterTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> filteredCmds = (List<Map<String, Object>>) filtered.get("byCommand");
         assertEquals(2, filteredCmds.size());
+        assertNotEquals(Boolean.TRUE, all.get("aggregated"));
+    }
+
+    @Test
+    void redisSummary_overBudgetStillAggregatesByCommand() {
+        long now = System.currentTimeMillis();
+        TraceSpan http = span("order", "t-http", "GET /order/1", true, now - 2_000, 40);
+        http.setComponent("Servlet");
+
+        TraceSpan slow = span("order", "t-redis", "REDIS GET", true, now - 1_000, 80);
+        slow.setComponent("REDIS");
+        slow.setRemoteService("redis:6379");
+        slow.setTags(Map.of("redis.slow", "true", "redis.command", "GET", "redis.key", "order:1"));
+
+        TraceSpan err = span("order", "t-redis-err", "REDIS SET", false, now - 500, 5);
+        err.setComponent("REDIS");
+        err.setRemoteService("redis:6379");
+        err.setTags(Map.of("redis.command", "SET", "redis.key", "cart:1"));
+
+        InsightServerStorageProperties storage = new InsightServerStorageProperties();
+        storage.setSnapshotQueryMaxSpans(1);
+        InMemorySpanStore store = new InMemorySpanStore(storage, "memory");
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, storage);
+        persistence.saveTraceSpans(List.of(http, slow, err));
+
+        Map<String, Object> all = persistence.getRedisSummary(24, null, 1);
+        assertEquals(Boolean.TRUE, all.get("aggregated"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(2, ((Number) kpis.get("spanCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("errorCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("slowCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> recent = (List<Map<String, Object>>) all.get("recent");
+        assertEquals(1, recent.size());
+        assertEquals("SET", recent.get(0).get("command"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byCommand = (List<Map<String, Object>>) all.get("byCommand");
+        assertTrue(byCommand.stream().anyMatch(row -> "GET".equals(row.get("command"))));
+        assertTrue(byCommand.stream().anyMatch(row -> "SET".equals(row.get("command"))));
+
+        Map<String, Object> filtered = persistence.getRedisSummary(24, "other", 10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> filteredKpis = (Map<String, Object>) filtered.get("kpis");
+        assertEquals(0, ((Number) filteredKpis.get("spanCount")).intValue());
     }
 
     @Test

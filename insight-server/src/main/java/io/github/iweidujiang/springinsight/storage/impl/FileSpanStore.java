@@ -6,6 +6,7 @@ import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -110,6 +111,12 @@ public class FileSpanStore implements SpanStore {
     public void visitJdbcSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
                                Consumer<JdbcSpanSlice> consumer) {
         memory.visitJdbcSpans(fromInclusiveMs, toExclusiveMs, service, env, consumer);
+    }
+
+    @Override
+    public void visitRedisSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                                Consumer<RedisSpanSlice> consumer) {
+        memory.visitRedisSpans(fromInclusiveMs, toExclusiveMs, service, env, consumer);
     }
 
     @Override

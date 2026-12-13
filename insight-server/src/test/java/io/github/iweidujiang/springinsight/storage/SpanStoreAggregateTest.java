@@ -104,6 +104,54 @@ class SpanStoreAggregateTest {
     }
 
     @Test
+    void sqliteRedisSummaryOverBudgetKeepsCommand() {
+        SqliteSpanStore store = sqlite(100);
+        try {
+            long now = System.currentTimeMillis();
+            TraceSpan http = new TraceSpan();
+            http.setServiceName("order");
+            http.setTraceId("t-http");
+            http.setSpanId("t-http-root");
+            http.setComponent("Servlet");
+            http.setOperationName("GET /order/1");
+            http.setSuccess(true);
+            http.setStartTime(now - 2_000L);
+            http.setDurationMs(30L);
+
+            TraceSpan redis = new TraceSpan();
+            redis.setServiceName("order");
+            redis.setTraceId("t-redis");
+            redis.setSpanId("t-redis-root");
+            redis.setComponent("REDIS");
+            redis.setRemoteService("redis:6379");
+            redis.setOperationName("REDIS GET");
+            redis.setSuccess(true);
+            redis.setStartTime(now - 1_000L);
+            redis.setDurationMs(12L);
+            redis.setTags(Map.of("redis.command", "GET", "redis.key", "order:1"));
+            store.saveAll(List.of(http, redis));
+
+            InsightServerStorageProperties budget = props(100);
+            budget.setSnapshotQueryMaxSpans(1);
+            TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, budget);
+            Map<String, Object> body = persistence.getRedisSummary(24, null, 10);
+            assertEquals(Boolean.TRUE, body.get("aggregated"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> kpis = (Map<String, Object>) body.get("kpis");
+            assertEquals(1, ((Number) kpis.get("spanCount")).intValue());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> commands = (List<Map<String, Object>>) body.get("byCommand");
+            assertTrue(commands.stream().anyMatch(row -> "GET".equals(row.get("command"))));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> recent = (List<Map<String, Object>>) body.get("recent");
+            assertEquals(1, recent.size());
+            assertEquals("order:1", recent.get(0).get("key"));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void sqliteAggregateRetainsFarLessThanSnapshot() {
         int count = 50_000;
         SqliteSpanStore store = sqlite(count + 10);

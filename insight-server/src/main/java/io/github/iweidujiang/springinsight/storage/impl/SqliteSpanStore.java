@@ -8,6 +8,7 @@ import io.github.iweidujiang.springinsight.storage.MinuteRollupPoint;
 import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -418,6 +419,73 @@ public class SqliteSpanStore implements SpanStore {
             return Boolean.FALSE;
         }
         return null;
+    }
+
+    /**
+     * 只读 Redis 行上的汇总字段，不把整行 JSON 反序列化成 Span。
+     */
+    @Override
+    public void visitRedisSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                                Consumer<RedisSpanSlice> consumer) {
+        if (consumer == null) {
+            return;
+        }
+        String filter = service == null ? "" : service.trim();
+        String wanted = SpanEnv.normalize(env);
+        long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        String serviceClause = filter.isEmpty() ? "" : " AND service_name = ? ";
+        String envClause = wanted.isEmpty() ? "" : " AND env = ? ";
+        String sql = """
+                SELECT trace_id, span_id, service_name,
+                       json_extract(payload, '$.operationName'),
+                       remote_service, start_time, duration_ms, error,
+                       json_extract(payload, '$.success'),
+                       json_extract(payload, '$.statusCode'),
+                       json_extract(payload, '$.errorCode'),
+                       json_extract(payload, '$.tags."redis.command"'),
+                       json_extract(payload, '$.tags."redis.key"'),
+                       json_extract(payload, '$.tags."redis.slow"')
+                FROM spans
+                WHERE UPPER(TRIM(COALESCE(component, ''))) = 'REDIS'
+                  AND start_time >= ?
+                """ + upperBound + serviceClause + envClause;
+        synchronized (lock) {
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                int idx = 1;
+                ps.setLong(idx++, sinceEpoch);
+                if (toExclusiveMs > 0L) {
+                    ps.setLong(idx++, toExclusiveMs);
+                }
+                if (!filter.isEmpty()) {
+                    ps.setString(idx++, filter);
+                }
+                if (!wanted.isEmpty()) {
+                    ps.setString(idx, wanted);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        consumer.accept(new RedisSpanSlice(
+                                rs.getString(1),
+                                rs.getString(2),
+                                rs.getString(3),
+                                rs.getString(4),
+                                rs.getString(5),
+                                rs.getLong(6),
+                                rs.getLong(7),
+                                rs.getInt(8) != 0,
+                                "true".equalsIgnoreCase(rs.getString(14)),
+                                readJsonBoolean(rs.getString(9)),
+                                rs.getString(10),
+                                rs.getString(11),
+                                rs.getString(12),
+                                rs.getString(13)));
+                    }
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite Redis 汇总失败: " + e.getMessage(), e);
+            }
+        }
     }
 
     @Override

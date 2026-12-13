@@ -5,6 +5,7 @@ import io.github.iweidujiang.springinsight.server.config.InsightServerStoragePro
 import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -198,6 +199,69 @@ public class InMemorySpanStore implements SpanStore {
             return false;
         }
         return "JDBC".equalsIgnoreCase(span.getComponent().trim());
+    }
+
+    /**
+     * 在已有列表上挑出 Redis 调用，不另复制整表。
+     */
+    @Override
+    public void visitRedisSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                                Consumer<RedisSpanSlice> consumer) {
+        if (consumer == null) {
+            return;
+        }
+        String filter = service == null ? "" : service.trim();
+        String wanted = SpanEnv.normalize(env);
+        synchronized (lock) {
+            for (TraceSpan span : spans) {
+                if (!isRedis(span)) {
+                    continue;
+                }
+                long start = n(span.getStartTime());
+                if (fromInclusiveMs > 0L && start < fromInclusiveMs) {
+                    continue;
+                }
+                if (toExclusiveMs > 0L && start >= toExclusiveMs) {
+                    continue;
+                }
+                if (!filter.isEmpty() && (span.getServiceName() == null || !filter.equals(span.getServiceName()))) {
+                    continue;
+                }
+                if (!SpanEnv.matches(span, wanted)) {
+                    continue;
+                }
+                Map<String, String> tags = span.getTags();
+                String command = tags == null ? null : tags.get("redis.command");
+                String key = tags == null ? null : tags.get("redis.key");
+                boolean slow = tags != null && "true".equalsIgnoreCase(tags.get("redis.slow"));
+                consumer.accept(new RedisSpanSlice(
+                        span.getTraceId(),
+                        span.getSpanId(),
+                        span.getServiceName(),
+                        span.getOperationName(),
+                        span.getRemoteService(),
+                        start,
+                        ServiceAggregateCalculator.durationOf(span),
+                        ServiceAggregateCalculator.isError(span),
+                        slow,
+                        span.getSuccess(),
+                        span.getStatusCode(),
+                        span.getErrorCode(),
+                        command,
+                        key));
+            }
+        }
+    }
+
+    /**
+     * @param span 候选
+     * @return component 是否为 REDIS
+     */
+    private static boolean isRedis(TraceSpan span) {
+        if (span == null || span.getComponent() == null) {
+            return false;
+        }
+        return "REDIS".equalsIgnoreCase(span.getComponent().trim());
     }
 
     @Override

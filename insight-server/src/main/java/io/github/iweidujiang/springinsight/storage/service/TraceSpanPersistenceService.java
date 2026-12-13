@@ -9,6 +9,7 @@ import io.github.iweidujiang.springinsight.storage.SqlFingerprintNormalizer;
 import io.github.iweidujiang.springinsight.storage.impl.TraceSummaryCalculator;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
 import io.github.iweidujiang.springinsight.storage.spi.TraceSummary;
@@ -831,6 +832,9 @@ public class TraceSpanPersistenceService {
 
     /**
      * Redis 出站汇总，可按环境过滤。
+     * <p>
+     * 明细超过全量查询上限时不装入整表，只扫 Redis 并在结果里标明 {@code aggregated=true}。
+     * </p>
      *
      * @param env 环境名；空白表示不限
      * @return hours / kpis / byRemote / byCommand / recent
@@ -840,185 +844,244 @@ public class TraceSpanPersistenceService {
         String svc = serviceName != null ? serviceName.trim() : "";
         String wanted = SpanEnv.normalize(env);
         int recentMax = Math.max(1, Math.min(recentLimit, 200));
+        RedisRollup rollup = new RedisRollup(recentMax);
+        boolean aggregated = isOverSnapshotBudget();
+        if (aggregated) {
+            spanStore.visitRedisSpans(w.fromInclusiveMs(), w.toExclusiveMs(), svc, wanted, rollup::add);
+        } else {
+            for (TraceSpan s : heavySnapshot()) {
+                if (s == null || !isRedisComponent(s)) {
+                    continue;
+                }
+                if (!SpanEnv.matches(s, wanted)) {
+                    continue;
+                }
+                if (!w.contains(n(s.getStartTime()))) {
+                    continue;
+                }
+                if (!svc.isEmpty() && (s.getServiceName() == null || !svc.equals(s.getServiceName()))) {
+                    continue;
+                }
+                rollup.add(sliceOfRedis(s));
+            }
+        }
+        Map<String, Object> body = rollup.toBody(w, svc);
+        if (aggregated) {
+            body.put("aggregated", true);
+        }
+        return body;
+    }
 
-        List<Long> durations = new ArrayList<>();
-        long errorCount = 0L;
-        long slowCount = 0L;
-        Map<String, long[]> byRemoteAgg = new HashMap<>();
-        Map<String, Long> byRemoteMax = new HashMap<>();
-        Map<String, List<Long>> cmdDurations = new HashMap<>();
-        Map<String, long[]> cmdErrSlow = new HashMap<>();
-        Map<String, TraceSpan> cmdSample = new HashMap<>();
-        List<TraceSpan> redisSpans = new ArrayList<>();
+    /**
+     * 把一条 Redis Span 收成汇总行。
+     *
+     * @param span Redis Span
+     * @return 汇总用的一行
+     */
+    private static RedisSpanSlice sliceOfRedis(TraceSpan span) {
+        long dur = n(span.getDurationMs());
+        if (dur <= 0 && span.getEndTime() != null) {
+            dur = Math.max(0L, n(span.getEndTime()) - n(span.getStartTime()));
+        }
+        return new RedisSpanSlice(
+                span.getTraceId(),
+                span.getSpanId(),
+                span.getServiceName(),
+                span.getOperationName(),
+                span.getRemoteService(),
+                n(span.getStartTime()),
+                Math.max(0L, dur),
+                isError(span),
+                isRedisSlow(span),
+                span.getSuccess(),
+                span.getStatusCode(),
+                span.getErrorCode(),
+                tagValue(span, "redis.command"),
+                tagValue(span, "redis.key"));
+    }
 
-        for (TraceSpan s : heavySnapshot()) {
-            if (s == null || !isRedisComponent(s)) {
-                continue;
+    /**
+     * 缓存页的累加器。样例只留有限条，命令最多 50 条。
+     */
+    private static final class RedisRollup {
+        private final int recentMax;
+        private final List<Long> durations = new ArrayList<>();
+        private long errorCount;
+        private long slowCount;
+        private final Map<String, long[]> byRemoteAgg = new HashMap<>();
+        private final Map<String, Long> byRemoteMax = new HashMap<>();
+        private final Map<String, List<Long>> cmdDurations = new HashMap<>();
+        private final Map<String, long[]> cmdErrSlow = new HashMap<>();
+        private final Map<String, RedisSpanSlice> cmdSample = new HashMap<>();
+        private final PriorityQueue<RedisSpanSlice> recent = new PriorityQueue<>(
+                java.util.Comparator.comparingLong(RedisSpanSlice::startTime));
+
+        private RedisRollup(int recentMax) {
+            this.recentMax = recentMax;
+        }
+
+        /**
+         * 计入一条 Redis 调用。
+         *
+         * @param slice 汇总行；空则忽略
+         */
+        private void add(RedisSpanSlice slice) {
+            if (slice == null) {
+                return;
             }
-            if (!SpanEnv.matches(s, wanted)) {
-                continue;
-            }
-            if (!w.contains(n(s.getStartTime()))) {
-                continue;
-            }
-            if (!svc.isEmpty() && (s.getServiceName() == null || !svc.equals(s.getServiceName()))) {
-                continue;
-            }
-            long dur = n(s.getDurationMs());
-            if (dur <= 0 && s.getEndTime() != null) {
-                dur = Math.max(0L, n(s.getEndTime()) - n(s.getStartTime()));
-            }
-            dur = Math.max(0L, dur);
+            long dur = Math.max(0L, slice.durationMs());
             durations.add(dur);
-            boolean err = isError(s);
-            if (err) {
+            if (slice.error()) {
                 errorCount++;
             }
-            boolean slow = isRedisSlow(s);
-            if (slow) {
+            if (slice.slow()) {
                 slowCount++;
             }
-            String remote = s.getRemoteService();
+            String remote = slice.remoteService();
             if (remote == null || remote.isBlank()) {
                 remote = "(unknown)";
             }
-            long[] a = byRemoteAgg.computeIfAbsent(remote, x -> new long[]{0L, 0L, 0L, 0L});
-            a[0]++;
-            if (err) {
-                a[1]++;
+            long[] counts = byRemoteAgg.computeIfAbsent(remote, key -> new long[]{0L, 0L, 0L, 0L});
+            counts[0]++;
+            if (slice.error()) {
+                counts[1]++;
             }
-            if (slow) {
-                a[2]++;
+            if (slice.slow()) {
+                counts[2]++;
             }
-            a[3] += dur;
+            counts[3] += dur;
             byRemoteMax.merge(remote, dur, Math::max);
 
-            String command = resolveRedisCommand(s);
-            cmdDurations.computeIfAbsent(command, x -> new ArrayList<>()).add(dur);
-            long[] ces = cmdErrSlow.computeIfAbsent(command, x -> new long[]{0L, 0L});
-            if (err) {
-                ces[0]++;
+            String command = resolveRedisCommand(slice.commandTag(), slice.operationName());
+            cmdDurations.computeIfAbsent(command, key -> new ArrayList<>()).add(dur);
+            long[] errSlow = cmdErrSlow.computeIfAbsent(command, key -> new long[]{0L, 0L});
+            if (slice.error()) {
+                errSlow[0]++;
             }
-            if (slow) {
-                ces[1]++;
+            if (slice.slow()) {
+                errSlow[1]++;
             }
-            cmdSample.putIfAbsent(command, s);
-
-            redisSpans.add(s);
+            cmdSample.putIfAbsent(command, slice);
+            recent.add(slice);
+            while (recent.size() > recentMax) {
+                recent.poll();
+            }
         }
 
-        Map<String, Object> kpis = new LinkedHashMap<>();
-        kpis.put("spanCount", durations.size());
-        kpis.put("errorCount", errorCount);
-        kpis.put("slowCount", slowCount);
-        if (durations.isEmpty()) {
-            kpis.put("avgMs", 0.0);
-            kpis.put("p95Ms", 0L);
-            kpis.put("maxMs", 0L);
-        } else {
-            List<Long> sorted = new ArrayList<>(durations);
-            sorted.sort(Long::compareTo);
-            long sum = 0L;
-            for (Long d : sorted) {
-                sum += d;
+        /**
+         * @param window      观测窗
+         * @param serviceName 服务筛选，可为空
+         * @return 与缓存页约定的响应
+         */
+        private Map<String, Object> toBody(QueryWindow window, String serviceName) {
+            Map<String, Object> kpis = new LinkedHashMap<>();
+            kpis.put("spanCount", durations.size());
+            kpis.put("errorCount", errorCount);
+            kpis.put("slowCount", slowCount);
+            if (durations.isEmpty()) {
+                kpis.put("avgMs", 0.0);
+                kpis.put("p95Ms", 0L);
+                kpis.put("maxMs", 0L);
+            } else {
+                List<Long> sorted = new ArrayList<>(durations);
+                sorted.sort(Long::compareTo);
+                long sum = 0L;
+                for (Long duration : sorted) {
+                    sum += duration;
+                }
+                kpis.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
+                kpis.put("p95Ms", percentile(sorted, 0.95));
+                kpis.put("maxMs", sorted.get(sorted.size() - 1));
             }
-            kpis.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
-            kpis.put("p95Ms", percentile(sorted, 0.95));
-            kpis.put("maxMs", sorted.get(sorted.size() - 1));
-        }
 
-        List<Map<String, Object>> byRemote = new ArrayList<>();
-        for (Map.Entry<String, long[]> e : byRemoteAgg.entrySet()) {
-            long cnt = e.getValue()[0];
-            if (cnt <= 0) {
-                continue;
+            List<Map<String, Object>> byRemote = new ArrayList<>();
+            for (Map.Entry<String, long[]> entry : byRemoteAgg.entrySet()) {
+                long count = entry.getValue()[0];
+                if (count <= 0) {
+                    continue;
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("remoteService", entry.getKey());
+                row.put("callCount", count);
+                row.put("errorCount", entry.getValue()[1]);
+                row.put("slowCount", entry.getValue()[2]);
+                row.put("avgMs", Math.round((entry.getValue()[3] / (double) count) * 100.0) / 100.0);
+                row.put("maxMs", byRemoteMax.getOrDefault(entry.getKey(), 0L));
+                byRemote.add(row);
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("remoteService", e.getKey());
-            row.put("callCount", cnt);
-            row.put("errorCount", e.getValue()[1]);
-            row.put("slowCount", e.getValue()[2]);
-            row.put("avgMs", Math.round((e.getValue()[3] / (double) cnt) * 100.0) / 100.0);
-            row.put("maxMs", byRemoteMax.getOrDefault(e.getKey(), 0L));
-            byRemote.add(row);
-        }
-        byRemote.sort((a, b) -> Long.compare(
-                ((Number) b.get("callCount")).longValue(),
-                ((Number) a.get("callCount")).longValue()));
+            byRemote.sort((left, right) -> Long.compare(
+                    ((Number) right.get("callCount")).longValue(),
+                    ((Number) left.get("callCount")).longValue()));
 
-        List<Map<String, Object>> byCommand = new ArrayList<>();
-        for (Map.Entry<String, List<Long>> e : cmdDurations.entrySet()) {
-            String command = e.getKey();
-            List<Long> durs = e.getValue();
-            if (durs == null || durs.isEmpty()) {
-                continue;
+            List<Map<String, Object>> byCommand = new ArrayList<>();
+            for (Map.Entry<String, List<Long>> entry : cmdDurations.entrySet()) {
+                String command = entry.getKey();
+                List<Long> values = entry.getValue();
+                if (values == null || values.isEmpty()) {
+                    continue;
+                }
+                List<Long> sorted = new ArrayList<>(values);
+                sorted.sort(Long::compareTo);
+                long sum = 0L;
+                for (Long duration : sorted) {
+                    sum += duration;
+                }
+                long[] errSlow = cmdErrSlow.getOrDefault(command, new long[]{0L, 0L});
+                RedisSpanSlice sample = cmdSample.get(command);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("command", command);
+                row.put("callCount", (long) sorted.size());
+                row.put("errorCount", errSlow[0]);
+                row.put("slowCount", errSlow[1]);
+                row.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
+                row.put("p95Ms", percentile(sorted, 0.95));
+                row.put("maxMs", sorted.get(sorted.size() - 1));
+                if (sample != null) {
+                    row.put("sampleKey", sample.redisKey());
+                    row.put("sampleTraceId", sample.traceId());
+                    row.put("sampleSpanId", sample.spanId());
+                    row.put("sampleServiceName", sample.serviceName());
+                    row.put("sampleRemoteService", sample.remoteService());
+                }
+                byCommand.add(row);
             }
-            List<Long> sorted = new ArrayList<>(durs);
-            sorted.sort(Long::compareTo);
-            long sum = 0L;
-            for (Long d : sorted) {
-                sum += d;
+            byCommand.sort((left, right) -> Long.compare(
+                    ((Number) right.get("callCount")).longValue(),
+                    ((Number) left.get("callCount")).longValue()));
+            if (byCommand.size() > 50) {
+                byCommand = new ArrayList<>(byCommand.subList(0, 50));
             }
-            long[] ces = cmdErrSlow.getOrDefault(command, new long[]{0L, 0L});
-            TraceSpan sample = cmdSample.get(command);
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("command", command);
-            row.put("callCount", (long) sorted.size());
-            row.put("errorCount", ces[0]);
-            row.put("slowCount", ces[1]);
-            row.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
-            row.put("p95Ms", percentile(sorted, 0.95));
-            row.put("maxMs", sorted.get(sorted.size() - 1));
-            if (sample != null) {
-                row.put("sampleKey", tagValue(sample, "redis.key"));
-                row.put("sampleTraceId", sample.getTraceId());
-                row.put("sampleSpanId", sample.getSpanId());
-                row.put("sampleServiceName", sample.getServiceName());
-                row.put("sampleRemoteService", sample.getRemoteService());
-            }
-            byCommand.add(row);
-        }
-        byCommand.sort((a, b) -> Long.compare(
-                ((Number) b.get("callCount")).longValue(),
-                ((Number) a.get("callCount")).longValue()));
-        if (byCommand.size() > 50) {
-            byCommand = new ArrayList<>(byCommand.subList(0, 50));
-        }
 
-        redisSpans.sort((a, b) -> Long.compare(n(b.getStartTime()), n(a.getStartTime())));
-        List<Map<String, Object>> recent = new ArrayList<>();
-        int n = Math.min(recentMax, redisSpans.size());
-        for (int i = 0; i < n; i++) {
-            TraceSpan s = redisSpans.get(i);
-            long dur = n(s.getDurationMs());
-            if (dur <= 0 && s.getEndTime() != null) {
-                dur = Math.max(0L, n(s.getEndTime()) - n(s.getStartTime()));
+            List<RedisSpanSlice> newest = new ArrayList<>(recent);
+            newest.sort((left, right) -> Long.compare(right.startTime(), left.startTime()));
+            List<Map<String, Object>> recentRows = new ArrayList<>();
+            for (RedisSpanSlice slice : newest) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("traceId", slice.traceId());
+                row.put("spanId", slice.spanId());
+                row.put("serviceName", slice.serviceName());
+                row.put("operationName", slice.operationName());
+                row.put("remoteService", slice.remoteService());
+                row.put("startTime", slice.startTime());
+                row.put("durationMs", Math.max(0L, slice.durationMs()));
+                row.put("statusCode", slice.statusCode());
+                row.put("errorCode", slice.errorCode());
+                row.put("success", slice.success());
+                row.put("slow", slice.slow());
+                row.put("command", resolveRedisCommand(slice.commandTag(), slice.operationName()));
+                row.put("key", slice.redisKey());
+                recentRows.add(row);
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("traceId", s.getTraceId());
-            row.put("spanId", s.getSpanId());
-            row.put("serviceName", s.getServiceName());
-            row.put("operationName", s.getOperationName());
-            row.put("remoteService", s.getRemoteService());
-            row.put("startTime", s.getStartTime());
-            row.put("durationMs", Math.max(0L, dur));
-            row.put("statusCode", s.getStatusCode());
-            row.put("errorCode", s.getErrorCode());
-            row.put("success", s.getSuccess());
-            row.put("slow", isRedisSlow(s));
-            row.put("command", resolveRedisCommand(s));
-            row.put("key", tagValue(s, "redis.key"));
-            recent.add(row);
-        }
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        putWindowEcho(body, w);
-        body.put("serviceName", svc);
-        body.put("kpis", kpis);
-        body.put("byRemote", byRemote);
-        body.put("byCommand", byCommand);
-        body.put("recent", recent);
-        return body;
+            Map<String, Object> body = new LinkedHashMap<>();
+            putWindowEcho(body, window);
+            body.put("serviceName", serviceName);
+            body.put("kpis", kpis);
+            body.put("byRemote", byRemote);
+            body.put("byCommand", byCommand);
+            body.put("recent", recentRows);
+            return body;
+        }
     }
 
     /**
@@ -2767,13 +2830,22 @@ public class TraceSpanPersistenceService {
      * @return 大写命令；无法识别时为 {@code (unknown)}
      */
     static String resolveRedisCommand(TraceSpan s) {
-        String tagged = tagValue(s, "redis.command");
+        return resolveRedisCommand(tagValue(s, "redis.command"), s != null ? s.getOperationName() : null);
+    }
+
+    /**
+     * 从命令标签或操作名得到大写命令。
+     *
+     * @param tagged        {@code redis.command}；可空
+     * @param operationName 操作名；可空
+     * @return 大写命令；无法识别时为 {@code (unknown)}
+     */
+    static String resolveRedisCommand(String tagged, String operationName) {
         if (tagged != null && !tagged.isBlank()) {
             return tagged.trim().toUpperCase(Locale.ROOT);
         }
-        String op = s != null ? s.getOperationName() : null;
-        if (op != null && !op.isBlank()) {
-            String trimmed = op.trim();
+        if (operationName != null && !operationName.isBlank()) {
+            String trimmed = operationName.trim();
             if (trimmed.length() > 6 && trimmed.regionMatches(true, 0, "REDIS ", 0, 6)) {
                 String cmd = trimmed.substring(6).trim();
                 if (!cmd.isEmpty()) {
