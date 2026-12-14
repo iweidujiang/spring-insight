@@ -8,6 +8,7 @@ import io.github.iweidujiang.springinsight.storage.MinuteRollupPoint;
 import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
@@ -484,6 +485,79 @@ public class SqliteSpanStore implements SpanStore {
                 }
             } catch (SQLException e) {
                 throw new IllegalStateException("SQLite Redis 汇总失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    /**
+     * 只读 Rabbit 与 Kafka 行上的汇总字段，不把整行 JSON 反序列化成 Span。
+     */
+    @Override
+    public void visitMessagingSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                                    Consumer<MessagingSpanSlice> consumer) {
+        if (consumer == null) {
+            return;
+        }
+        String filter = service == null ? "" : service.trim();
+        String wanted = SpanEnv.normalize(env);
+        long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        String serviceClause = filter.isEmpty() ? "" : " AND service_name = ? ";
+        String envClause = wanted.isEmpty() ? "" : " AND env = ? ";
+        String sql = """
+                SELECT trace_id, span_id, service_name,
+                       json_extract(payload, '$.operationName'),
+                       remote_service, component, start_time, duration_ms, error,
+                       json_extract(payload, '$.success'),
+                       json_extract(payload, '$.statusCode'),
+                       json_extract(payload, '$.errorCode'),
+                       json_extract(payload, '$.tags."messaging.operation"'),
+                       json_extract(payload, '$.tags."messaging.destination"'),
+                       json_extract(payload, '$.tags."messaging.rabbitmq.routing_key"'),
+                       json_extract(payload, '$.tags."messaging.rabbitmq.slow"'),
+                       json_extract(payload, '$.tags."messaging.kafka.slow"')
+                FROM spans
+                WHERE UPPER(TRIM(COALESCE(component, ''))) IN ('RABBITMQ', 'KAFKA')
+                  AND start_time >= ?
+                """ + upperBound + serviceClause + envClause;
+        synchronized (lock) {
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                int idx = 1;
+                ps.setLong(idx++, sinceEpoch);
+                if (toExclusiveMs > 0L) {
+                    ps.setLong(idx++, toExclusiveMs);
+                }
+                if (!filter.isEmpty()) {
+                    ps.setString(idx++, filter);
+                }
+                if (!wanted.isEmpty()) {
+                    ps.setString(idx, wanted);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        boolean slow = "true".equalsIgnoreCase(rs.getString(16))
+                                || "true".equalsIgnoreCase(rs.getString(17));
+                        consumer.accept(new MessagingSpanSlice(
+                                rs.getString(1),
+                                rs.getString(2),
+                                rs.getString(3),
+                                rs.getString(4),
+                                rs.getString(5),
+                                rs.getString(6),
+                                rs.getLong(7),
+                                rs.getLong(8),
+                                rs.getInt(9) != 0,
+                                slow,
+                                readJsonBoolean(rs.getString(10)),
+                                rs.getString(11),
+                                rs.getString(12),
+                                rs.getString(13),
+                                rs.getString(14),
+                                rs.getString(15)));
+                    }
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 消息汇总失败: " + e.getMessage(), e);
             }
         }
     }

@@ -30,7 +30,7 @@ public class InsightServerStorageProperties {
 
     /**
      * 全量快照类查询允许的最大持有条数；超过后拒绝仍需扫全表的路径。
-     * 数据库页只扫 JDBC，缓存页只扫 Redis，并各自汇总。拓扑依赖 / 错误拆解 / 时段汇总尽量走聚合或仅扫错误行。
+     * 数据库页只扫 JDBC，缓存页只扫 Redis，消息页只扫 Rabbit 与 Kafka，并各自汇总。拓扑依赖 / 错误拆解 / 时段汇总尽量走聚合或仅扫错误行。
      * {@code 0} 表示不限制。
      */
     private int snapshotQueryMaxSpans = 20_000;

@@ -152,6 +152,79 @@ class SpanStoreAggregateTest {
     }
 
     @Test
+    void sqliteMessagingSummaryOverBudgetKeepsRabbitAndKafkaApart() {
+        SqliteSpanStore store = sqlite(100);
+        try {
+            long now = System.currentTimeMillis();
+            TraceSpan http = new TraceSpan();
+            http.setServiceName("order");
+            http.setTraceId("t-http");
+            http.setSpanId("t-http-root");
+            http.setComponent("Servlet");
+            http.setOperationName("GET /order/1");
+            http.setSuccess(true);
+            http.setStartTime(now - 2_000L);
+            http.setDurationMs(30L);
+
+            TraceSpan rabbit = new TraceSpan();
+            rabbit.setServiceName("order");
+            rabbit.setTraceId("t-rabbit");
+            rabbit.setSpanId("t-rabbit-root");
+            rabbit.setComponent("RABBITMQ");
+            rabbit.setRemoteService("orders");
+            rabbit.setOperationName("RABBIT PRODUCE orders");
+            rabbit.setSuccess(true);
+            rabbit.setStartTime(now - 1_000L);
+            rabbit.setDurationMs(20L);
+            rabbit.setTags(Map.of(
+                    "messaging.operation", "publish",
+                    "messaging.destination", "orders",
+                    "messaging.rabbitmq.routing_key", "order.created"));
+
+            TraceSpan kafka = new TraceSpan();
+            kafka.setServiceName("user");
+            kafka.setTraceId("t-kafka");
+            kafka.setSpanId("t-kafka-root");
+            kafka.setComponent("KAFKA");
+            kafka.setRemoteService("orders");
+            kafka.setOperationName("KAFKA CONSUME orders");
+            kafka.setSuccess(false);
+            kafka.setStartTime(now - 400L);
+            kafka.setDurationMs(15L);
+            kafka.setTags(Map.of(
+                    "messaging.operation", "process",
+                    "messaging.destination", "orders"));
+            store.saveAll(List.of(http, rabbit, kafka));
+
+            InsightServerStorageProperties budget = props(100);
+            budget.setSnapshotQueryMaxSpans(1);
+            TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, budget);
+            Map<String, Object> body = persistence.getMessagingSummary(24, null, 10);
+            assertEquals(Boolean.TRUE, body.get("aggregated"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> kpis = (Map<String, Object>) body.get("kpis");
+            assertEquals(2, ((Number) kpis.get("spanCount")).intValue());
+            assertEquals(1, ((Number) kpis.get("errorCount")).intValue());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> destinations = (List<Map<String, Object>>) body.get("byDestination");
+            assertTrue(destinations.stream().anyMatch(row ->
+                    "rabbitmq".equals(row.get("system")) && "orders".equals(row.get("destination"))));
+            assertTrue(destinations.stream().anyMatch(row ->
+                    "kafka".equals(row.get("system")) && "orders".equals(row.get("destination"))));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> recent = (List<Map<String, Object>>) body.get("recent");
+            assertEquals(2, recent.size());
+            assertEquals("order.created", recent.stream()
+                    .filter(row -> "rabbitmq".equals(row.get("system")))
+                    .findFirst()
+                    .orElseThrow()
+                    .get("routingKey"));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void sqliteAggregateRetainsFarLessThanSnapshot() {
         int count = 50_000;
         SqliteSpanStore store = sqlite(count + 10);

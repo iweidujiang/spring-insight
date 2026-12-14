@@ -921,6 +921,7 @@ export class ApiService {
       destination: string | null
       routingKey: string | null
     }>
+    aggregated?: boolean
   }> {
     const qs = new URLSearchParams({
       recentLimit: String(recentLimit)
@@ -995,7 +996,8 @@ export class ApiService {
         : Array.isArray(raw.by_operation)
           ? raw.by_operation.map(mapOperation)
           : [],
-      recent: Array.isArray(raw.recent) ? raw.recent.map(mapRecent) : []
+      recent: Array.isArray(raw.recent) ? raw.recent.map(mapRecent) : [],
+      aggregated: raw?.aggregated === true
     }
   }
 

@@ -420,6 +420,7 @@ class TraceListFilterTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> fk = (Map<String, Object>) filtered.get("kpis");
         assertEquals(1, ((Number) fk.get("spanCount")).intValue());
+        assertNotEquals(Boolean.TRUE, all.get("aggregated"));
     }
 
     @Test
@@ -484,6 +485,63 @@ class TraceListFilterTest {
                 .findFirst()
                 .orElseThrow()
                 .intValue());
+    }
+
+    @Test
+    void messagingSummary_overBudgetStillSeparatesRabbitAndKafka() {
+        long now = System.currentTimeMillis();
+        TraceSpan http = span("sca-order", "t-http", "GET /order/1", true, now - 2_000, 40);
+        http.setComponent("Servlet");
+
+        TraceSpan rabbit = span("sca-order", "t-rabbit", "RABBIT PRODUCE orders", true, now - 1_000, 20);
+        rabbit.setComponent("RABBITMQ");
+        rabbit.setRemoteService("orders");
+        rabbit.setTags(Map.of(
+                "messaging.operation", "publish",
+                "messaging.destination", "orders",
+                "messaging.rabbitmq.slow", "true",
+                "messaging.rabbitmq.routing_key", "order.created"));
+
+        TraceSpan kafka = span("sca-user", "t-kafka", "KAFKA CONSUME orders", false, now - 400, 15);
+        kafka.setComponent("KAFKA");
+        kafka.setRemoteService("orders");
+        kafka.setTags(Map.of(
+                "messaging.operation", "process",
+                "messaging.destination", "orders"));
+
+        InsightServerStorageProperties storage = new InsightServerStorageProperties();
+        storage.setSnapshotQueryMaxSpans(1);
+        InMemorySpanStore store = new InMemorySpanStore(storage, "memory");
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, storage);
+        persistence.saveTraceSpans(List.of(http, rabbit, kafka));
+
+        Map<String, Object> all = persistence.getMessagingSummary(24, null, 1);
+        assertEquals(Boolean.TRUE, all.get("aggregated"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(2, ((Number) kpis.get("spanCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("errorCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("slowCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byDestination = (List<Map<String, Object>>) all.get("byDestination");
+        assertEquals(1, byDestination.stream()
+                .filter(row -> "rabbitmq".equals(row.get("system")) && "orders".equals(row.get("destination")))
+                .count());
+        assertEquals(1, byDestination.stream()
+                .filter(row -> "kafka".equals(row.get("system")) && "orders".equals(row.get("destination")))
+                .count());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> recent = (List<Map<String, Object>>) all.get("recent");
+        assertEquals(1, recent.size());
+        assertEquals("kafka", recent.get(0).get("system"));
+        assertEquals("process", recent.get(0).get("operation"));
+
+        Map<String, Object> filtered = persistence.getMessagingSummary(24, "other", 10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> filteredKpis = (Map<String, Object>) filtered.get("kpis");
+        assertEquals(0, ((Number) filteredKpis.get("spanCount")).intValue());
     }
 
     @Test

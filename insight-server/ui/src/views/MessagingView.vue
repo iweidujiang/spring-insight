@@ -21,15 +21,20 @@
     </p>
 
     <SiAlert v-if="loadError" tone="danger" class="si-msg__alert">{{ loadError }}</SiAlert>
-    <SiAlert v-else-if="focusDestination" tone="info" class="si-msg__alert">
-      正在查看同类消息：
-      <span v-if="focusSystem" class="si-msg-op-type">{{ systemLabel(focusSystem) }}</span>
-      <code class="si-msg-focus" :title="focusDestination">{{ focusDestination }}</code>
-      <template v-if="focusOperation">
-        · <span class="si-msg-op-type">{{ focusOperation }}</span>
-      </template>
-      <el-button link type="primary" size="small" class="ms-1" @click="clearMessagingFocus">清除</el-button>
-    </SiAlert>
+    <template v-else>
+      <SiAlert v-if="summary?.aggregated" tone="info" class="si-msg__alert">
+        调用记录太多，这一页按目的地和操作汇总，没有把全部调用装进来。Rabbit 和 Kafka 仍分开。次数、错误和耗时仍可用；下面的样例只保留一部分。
+      </SiAlert>
+      <SiAlert v-if="focusDestination" tone="info" class="si-msg__alert">
+        正在查看同类消息：
+        <span v-if="focusSystem" class="si-msg-op-type">{{ systemLabel(focusSystem) }}</span>
+        <code class="si-msg-focus" :title="focusDestination">{{ focusDestination }}</code>
+        <template v-if="focusOperation">
+          · <span class="si-msg-op-type">{{ focusOperation }}</span>
+        </template>
+        <el-button link type="primary" size="small" class="ms-1" @click="clearMessagingFocus">清除</el-button>
+      </SiAlert>
+    </template>
 
     <SiLoading v-if="loading" text="正在加载消息汇总…" />
 

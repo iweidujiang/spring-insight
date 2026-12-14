@@ -9,6 +9,7 @@ import io.github.iweidujiang.springinsight.storage.SqlFingerprintNormalizer;
 import io.github.iweidujiang.springinsight.storage.impl.TraceSummaryCalculator;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
@@ -1110,6 +1111,9 @@ public class TraceSpanPersistenceService {
 
     /**
      * 消息追踪汇总，可按环境过滤。
+     * <p>
+     * 明细超过全量查询上限时不装入整表，只扫 Rabbit 与 Kafka，并在结果里标明 {@code aggregated=true}。
+     * </p>
      *
      * @param env 环境名；空白表示不限
      * @return hours / kpis / byDestination / byOperation / recent
@@ -1119,187 +1123,251 @@ public class TraceSpanPersistenceService {
         String svc = serviceName != null ? serviceName.trim() : "";
         String wanted = SpanEnv.normalize(env);
         int recentMax = Math.max(1, Math.min(recentLimit, 200));
+        MessagingRollup rollup = new MessagingRollup(recentMax);
+        boolean aggregated = isOverSnapshotBudget();
+        if (aggregated) {
+            spanStore.visitMessagingSpans(w.fromInclusiveMs(), w.toExclusiveMs(), svc, wanted, rollup::add);
+        } else {
+            for (TraceSpan s : heavySnapshot()) {
+                if (messagingSystem(s).isEmpty()) {
+                    continue;
+                }
+                if (!SpanEnv.matches(s, wanted)) {
+                    continue;
+                }
+                if (!w.contains(n(s.getStartTime()))) {
+                    continue;
+                }
+                if (!svc.isEmpty() && (s.getServiceName() == null || !svc.equals(s.getServiceName()))) {
+                    continue;
+                }
+                rollup.add(sliceOfMessaging(s));
+            }
+        }
+        Map<String, Object> body = rollup.toBody(w, svc);
+        if (aggregated) {
+            body.put("aggregated", true);
+        }
+        return body;
+    }
 
-        List<Long> durations = new ArrayList<>();
-        long errorCount = 0L;
-        long slowCount = 0L;
-        Map<String, long[]> byDestAgg = new HashMap<>();
-        Map<String, Long> byDestMax = new HashMap<>();
-        Map<String, List<Long>> opDurations = new HashMap<>();
-        Map<String, long[]> opErrSlow = new HashMap<>();
-        Map<String, TraceSpan> opSample = new HashMap<>();
-        List<TraceSpan> messagingSpans = new ArrayList<>();
+    /**
+     * 把一条消息 Span 收成汇总行。
+     *
+     * @param span 消息 Span
+     * @return 汇总用的一行
+     */
+    private static MessagingSpanSlice sliceOfMessaging(TraceSpan span) {
+        long dur = n(span.getDurationMs());
+        if (dur <= 0 && span.getEndTime() != null) {
+            dur = Math.max(0L, n(span.getEndTime()) - n(span.getStartTime()));
+        }
+        return new MessagingSpanSlice(
+                span.getTraceId(),
+                span.getSpanId(),
+                span.getServiceName(),
+                span.getOperationName(),
+                span.getRemoteService(),
+                span.getComponent(),
+                n(span.getStartTime()),
+                Math.max(0L, dur),
+                isError(span),
+                isMessagingSlow(span),
+                span.getSuccess(),
+                span.getStatusCode(),
+                span.getErrorCode(),
+                tagValue(span, "messaging.operation"),
+                tagValue(span, "messaging.destination"),
+                tagValue(span, "messaging.rabbitmq.routing_key"));
+    }
 
-        for (TraceSpan s : heavySnapshot()) {
-            String system = messagingSystem(s);
+    /**
+     * 消息页的累加器。样例只留有限条。Rabbit 与 Kafka 仍按来源分开。
+     */
+    private static final class MessagingRollup {
+        private final int recentMax;
+        private final List<Long> durations = new ArrayList<>();
+        private long errorCount;
+        private long slowCount;
+        private final Map<String, long[]> byDestAgg = new HashMap<>();
+        private final Map<String, Long> byDestMax = new HashMap<>();
+        private final Map<String, List<Long>> opDurations = new HashMap<>();
+        private final Map<String, long[]> opErrSlow = new HashMap<>();
+        private final Map<String, MessagingSpanSlice> opSample = new HashMap<>();
+        private final PriorityQueue<MessagingSpanSlice> recent = new PriorityQueue<>(
+                java.util.Comparator.comparingLong(MessagingSpanSlice::startTime));
+
+        private MessagingRollup(int recentMax) {
+            this.recentMax = recentMax;
+        }
+
+        /**
+         * 计入一条消息调用。不是 Rabbit 或 Kafka 时忽略。
+         *
+         * @param slice 汇总行；空则忽略
+         */
+        private void add(MessagingSpanSlice slice) {
+            if (slice == null) {
+                return;
+            }
+            String system = messagingSystemOf(slice.component());
             if (system.isEmpty()) {
-                continue;
+                return;
             }
-            if (!SpanEnv.matches(s, wanted)) {
-                continue;
-            }
-            if (!w.contains(n(s.getStartTime()))) {
-                continue;
-            }
-            if (!svc.isEmpty() && (s.getServiceName() == null || !svc.equals(s.getServiceName()))) {
-                continue;
-            }
-            long dur = n(s.getDurationMs());
-            if (dur <= 0 && s.getEndTime() != null) {
-                dur = Math.max(0L, n(s.getEndTime()) - n(s.getStartTime()));
-            }
-            dur = Math.max(0L, dur);
+            long dur = Math.max(0L, slice.durationMs());
             durations.add(dur);
-            boolean err = isError(s);
-            if (err) {
+            if (slice.error()) {
                 errorCount++;
             }
-            boolean slow = isMessagingSlow(s);
-            if (slow) {
+            if (slice.slow()) {
                 slowCount++;
             }
-            String destination = resolveMessagingDestination(s);
+            String destination = resolveMessagingDestination(slice.destinationTag(), slice.remoteService());
             String destKey = system + "\0" + destination;
-            long[] a = byDestAgg.computeIfAbsent(destKey, x -> new long[]{0L, 0L, 0L, 0L});
-            a[0]++;
-            if (err) {
-                a[1]++;
+            long[] counts = byDestAgg.computeIfAbsent(destKey, key -> new long[]{0L, 0L, 0L, 0L});
+            counts[0]++;
+            if (slice.error()) {
+                counts[1]++;
             }
-            if (slow) {
-                a[2]++;
+            if (slice.slow()) {
+                counts[2]++;
             }
-            a[3] += dur;
+            counts[3] += dur;
             byDestMax.merge(destKey, dur, Math::max);
 
-            String operation = resolveMessagingOperation(s);
+            String operation = resolveMessagingOperation(slice.operationTag(), slice.operationName());
             String opKey = system + "\0" + operation;
-            opDurations.computeIfAbsent(opKey, x -> new ArrayList<>()).add(dur);
-            long[] ces = opErrSlow.computeIfAbsent(opKey, x -> new long[]{0L, 0L});
-            if (err) {
-                ces[0]++;
+            opDurations.computeIfAbsent(opKey, key -> new ArrayList<>()).add(dur);
+            long[] errSlow = opErrSlow.computeIfAbsent(opKey, key -> new long[]{0L, 0L});
+            if (slice.error()) {
+                errSlow[0]++;
             }
-            if (slow) {
-                ces[1]++;
+            if (slice.slow()) {
+                errSlow[1]++;
             }
-            opSample.putIfAbsent(opKey, s);
-
-            messagingSpans.add(s);
+            opSample.putIfAbsent(opKey, slice);
+            recent.add(slice);
+            while (recent.size() > recentMax) {
+                recent.poll();
+            }
         }
 
-        Map<String, Object> kpis = new LinkedHashMap<>();
-        kpis.put("spanCount", durations.size());
-        kpis.put("errorCount", errorCount);
-        kpis.put("slowCount", slowCount);
-        if (durations.isEmpty()) {
-            kpis.put("avgMs", 0.0);
-            kpis.put("p95Ms", 0L);
-            kpis.put("maxMs", 0L);
-        } else {
-            List<Long> sorted = new ArrayList<>(durations);
-            sorted.sort(Long::compareTo);
-            long sum = 0L;
-            for (Long d : sorted) {
-                sum += d;
+        /**
+         * @param window      观测窗
+         * @param serviceName 服务筛选，可为空
+         * @return 与消息页约定的响应
+         */
+        private Map<String, Object> toBody(QueryWindow window, String serviceName) {
+            Map<String, Object> kpis = new LinkedHashMap<>();
+            kpis.put("spanCount", durations.size());
+            kpis.put("errorCount", errorCount);
+            kpis.put("slowCount", slowCount);
+            if (durations.isEmpty()) {
+                kpis.put("avgMs", 0.0);
+                kpis.put("p95Ms", 0L);
+                kpis.put("maxMs", 0L);
+            } else {
+                List<Long> sorted = new ArrayList<>(durations);
+                sorted.sort(Long::compareTo);
+                long sum = 0L;
+                for (Long duration : sorted) {
+                    sum += duration;
+                }
+                kpis.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
+                kpis.put("p95Ms", percentile(sorted, 0.95));
+                kpis.put("maxMs", sorted.get(sorted.size() - 1));
             }
-            kpis.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
-            kpis.put("p95Ms", percentile(sorted, 0.95));
-            kpis.put("maxMs", sorted.get(sorted.size() - 1));
-        }
 
-        List<Map<String, Object>> byDestination = new ArrayList<>();
-        for (Map.Entry<String, long[]> e : byDestAgg.entrySet()) {
-            long cnt = e.getValue()[0];
-            if (cnt <= 0) {
-                continue;
+            List<Map<String, Object>> byDestination = new ArrayList<>();
+            for (Map.Entry<String, long[]> entry : byDestAgg.entrySet()) {
+                long count = entry.getValue()[0];
+                if (count <= 0) {
+                    continue;
+                }
+                String[] destParts = splitMessagingKey(entry.getKey());
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("system", destParts[0]);
+                row.put("destination", destParts[1]);
+                row.put("callCount", count);
+                row.put("errorCount", entry.getValue()[1]);
+                row.put("slowCount", entry.getValue()[2]);
+                row.put("avgMs", Math.round((entry.getValue()[3] / (double) count) * 100.0) / 100.0);
+                row.put("maxMs", byDestMax.getOrDefault(entry.getKey(), 0L));
+                byDestination.add(row);
             }
-            String[] destParts = splitMessagingKey(e.getKey());
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("system", destParts[0]);
-            row.put("destination", destParts[1]);
-            row.put("callCount", cnt);
-            row.put("errorCount", e.getValue()[1]);
-            row.put("slowCount", e.getValue()[2]);
-            row.put("avgMs", Math.round((e.getValue()[3] / (double) cnt) * 100.0) / 100.0);
-            row.put("maxMs", byDestMax.getOrDefault(e.getKey(), 0L));
-            byDestination.add(row);
-        }
-        byDestination.sort((a, b) -> Long.compare(
-                ((Number) b.get("callCount")).longValue(),
-                ((Number) a.get("callCount")).longValue()));
+            byDestination.sort((left, right) -> Long.compare(
+                    ((Number) right.get("callCount")).longValue(),
+                    ((Number) left.get("callCount")).longValue()));
 
-        List<Map<String, Object>> byOperation = new ArrayList<>();
-        for (Map.Entry<String, List<Long>> e : opDurations.entrySet()) {
-            String[] opParts = splitMessagingKey(e.getKey());
-            String operation = opParts[1];
-            List<Long> durs = e.getValue();
-            if (durs == null || durs.isEmpty()) {
-                continue;
+            List<Map<String, Object>> byOperation = new ArrayList<>();
+            for (Map.Entry<String, List<Long>> entry : opDurations.entrySet()) {
+                String[] opParts = splitMessagingKey(entry.getKey());
+                List<Long> values = entry.getValue();
+                if (values == null || values.isEmpty()) {
+                    continue;
+                }
+                List<Long> sorted = new ArrayList<>(values);
+                sorted.sort(Long::compareTo);
+                long sum = 0L;
+                for (Long duration : sorted) {
+                    sum += duration;
+                }
+                long[] errSlow = opErrSlow.getOrDefault(entry.getKey(), new long[]{0L, 0L});
+                MessagingSpanSlice sample = opSample.get(entry.getKey());
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("system", opParts[0]);
+                row.put("operation", opParts[1]);
+                row.put("callCount", (long) sorted.size());
+                row.put("errorCount", errSlow[0]);
+                row.put("slowCount", errSlow[1]);
+                row.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
+                row.put("p95Ms", percentile(sorted, 0.95));
+                row.put("maxMs", sorted.get(sorted.size() - 1));
+                if (sample != null) {
+                    row.put("sampleDestination", resolveMessagingDestination(
+                            sample.destinationTag(), sample.remoteService()));
+                    row.put("sampleTraceId", sample.traceId());
+                    row.put("sampleSpanId", sample.spanId());
+                    row.put("sampleServiceName", sample.serviceName());
+                }
+                byOperation.add(row);
             }
-            List<Long> sorted = new ArrayList<>(durs);
-            sorted.sort(Long::compareTo);
-            long sum = 0L;
-            for (Long d : sorted) {
-                sum += d;
-            }
-            long[] ces = opErrSlow.getOrDefault(e.getKey(), new long[]{0L, 0L});
-            TraceSpan sample = opSample.get(e.getKey());
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("system", opParts[0]);
-            row.put("operation", operation);
-            row.put("callCount", (long) sorted.size());
-            row.put("errorCount", ces[0]);
-            row.put("slowCount", ces[1]);
-            row.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
-            row.put("p95Ms", percentile(sorted, 0.95));
-            row.put("maxMs", sorted.get(sorted.size() - 1));
-            if (sample != null) {
-                row.put("sampleDestination", resolveMessagingDestination(sample));
-                row.put("sampleTraceId", sample.getTraceId());
-                row.put("sampleSpanId", sample.getSpanId());
-                row.put("sampleServiceName", sample.getServiceName());
-            }
-            byOperation.add(row);
-        }
-        byOperation.sort((a, b) -> Long.compare(
-                ((Number) b.get("callCount")).longValue(),
-                ((Number) a.get("callCount")).longValue()));
+            byOperation.sort((left, right) -> Long.compare(
+                    ((Number) right.get("callCount")).longValue(),
+                    ((Number) left.get("callCount")).longValue()));
 
-        messagingSpans.sort((a, b) -> Long.compare(n(b.getStartTime()), n(a.getStartTime())));
-        List<Map<String, Object>> recent = new ArrayList<>();
-        int n = Math.min(recentMax, messagingSpans.size());
-        for (int i = 0; i < n; i++) {
-            TraceSpan s = messagingSpans.get(i);
-            long dur = n(s.getDurationMs());
-            if (dur <= 0 && s.getEndTime() != null) {
-                dur = Math.max(0L, n(s.getEndTime()) - n(s.getStartTime()));
+            List<MessagingSpanSlice> newest = new ArrayList<>(recent);
+            newest.sort((left, right) -> Long.compare(right.startTime(), left.startTime()));
+            List<Map<String, Object>> recentRows = new ArrayList<>();
+            for (MessagingSpanSlice slice : newest) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("traceId", slice.traceId());
+                row.put("spanId", slice.spanId());
+                row.put("serviceName", slice.serviceName());
+                row.put("operationName", slice.operationName());
+                row.put("remoteService", slice.remoteService());
+                row.put("startTime", slice.startTime());
+                row.put("durationMs", Math.max(0L, slice.durationMs()));
+                row.put("statusCode", slice.statusCode());
+                row.put("errorCode", slice.errorCode());
+                row.put("success", slice.success());
+                row.put("slow", slice.slow());
+                row.put("system", messagingSystemOf(slice.component()));
+                row.put("operation", resolveMessagingOperation(slice.operationTag(), slice.operationName()));
+                row.put("destination", resolveMessagingDestination(slice.destinationTag(), slice.remoteService()));
+                row.put("routingKey", slice.routingKey());
+                recentRows.add(row);
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("traceId", s.getTraceId());
-            row.put("spanId", s.getSpanId());
-            row.put("serviceName", s.getServiceName());
-            row.put("operationName", s.getOperationName());
-            row.put("remoteService", s.getRemoteService());
-            row.put("startTime", s.getStartTime());
-            row.put("durationMs", Math.max(0L, dur));
-            row.put("statusCode", s.getStatusCode());
-            row.put("errorCode", s.getErrorCode());
-            row.put("success", s.getSuccess());
-            row.put("slow", isMessagingSlow(s));
-            row.put("system", messagingSystem(s));
-            row.put("operation", resolveMessagingOperation(s));
-            row.put("destination", resolveMessagingDestination(s));
-            row.put("routingKey", tagValue(s, "messaging.rabbitmq.routing_key"));
-            recent.add(row);
-        }
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        putWindowEcho(body, w);
-        body.put("serviceName", svc);
-        body.put("kpis", kpis);
-        body.put("byDestination", byDestination);
-        body.put("byOperation", byOperation);
-        body.put("recent", recent);
-        return body;
+            Map<String, Object> body = new LinkedHashMap<>();
+            putWindowEcho(body, window);
+            body.put("serviceName", serviceName);
+            body.put("kpis", kpis);
+            body.put("byDestination", byDestination);
+            body.put("byOperation", byOperation);
+            body.put("recent", recentRows);
+            return body;
+        }
     }
 
     /**
@@ -2756,13 +2824,20 @@ public class TraceSpanPersistenceService {
      * @return 来源；不是消息 Span 时为空串
      */
     static String messagingSystem(TraceSpan s) {
-        if (s == null) {
-            return "";
-        }
-        if (isKafkaComponentName(s.getComponent())) {
+        return s == null ? "" : messagingSystemOf(s.getComponent());
+    }
+
+    /**
+     * 从组件名判断消息来源。
+     *
+     * @param component 组件名
+     * @return {@code rabbitmq}、{@code kafka}，或空串
+     */
+    static String messagingSystemOf(String component) {
+        if (isKafkaComponentName(component)) {
             return "kafka";
         }
-        if (isMessagingComponentName(s.getComponent())) {
+        if (isMessagingComponentName(component)) {
             return "rabbitmq";
         }
         return "";
@@ -2789,13 +2864,24 @@ public class TraceSpanPersistenceService {
      * @return 操作名；无法识别时为 {@code (unknown)}
      */
     static String resolveMessagingOperation(TraceSpan s) {
-        String tagged = tagValue(s, "messaging.operation");
+        return resolveMessagingOperation(
+                tagValue(s, "messaging.operation"),
+                s != null ? s.getOperationName() : null);
+    }
+
+    /**
+     * 从操作标签或操作名得到 publish / process。
+     *
+     * @param tagged        {@code messaging.operation}；可空
+     * @param operationName 操作名；可空
+     * @return 操作名；无法识别时为 {@code (unknown)}
+     */
+    static String resolveMessagingOperation(String tagged, String operationName) {
         if (tagged != null && !tagged.isBlank()) {
             return tagged.trim().toLowerCase(Locale.ROOT);
         }
-        String op = s != null ? s.getOperationName() : null;
-        if (op != null && !op.isBlank()) {
-            String upper = op.trim().toUpperCase(Locale.ROOT);
+        if (operationName != null && !operationName.isBlank()) {
+            String upper = operationName.trim().toUpperCase(Locale.ROOT);
             if (upper.startsWith("RABBIT PRODUCE") || upper.startsWith("KAFKA PRODUCE")) {
                 return "publish";
             }
@@ -2813,12 +2899,24 @@ public class TraceSpanPersistenceService {
      * @return 目的地；缺省 {@code (unknown)}
      */
     static String resolveMessagingDestination(TraceSpan s) {
-        String tagged = tagValue(s, "messaging.destination");
+        return resolveMessagingDestination(
+                tagValue(s, "messaging.destination"),
+                s != null ? s.getRemoteService() : null);
+    }
+
+    /**
+     * 从目的地标签或远端得到目的地。
+     *
+     * @param tagged        {@code messaging.destination}；可空
+     * @param remoteService 远端；可空
+     * @return 目的地；缺省 {@code (unknown)}
+     */
+    static String resolveMessagingDestination(String tagged, String remoteService) {
         if (tagged != null && !tagged.isBlank()) {
             return tagged.trim();
         }
-        if (s != null && s.getRemoteService() != null && !s.getRemoteService().isBlank()) {
-            return s.getRemoteService().trim();
+        if (remoteService != null && !remoteService.isBlank()) {
+            return remoteService.trim();
         }
         return "(unknown)";
     }

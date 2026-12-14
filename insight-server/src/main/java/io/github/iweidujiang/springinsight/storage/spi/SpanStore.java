@@ -153,6 +153,19 @@ public interface SpanStore {
                          @Nullable Consumer<RedisSpanSlice> consumer);
 
     /**
+     * 只扫 Rabbit 与 Kafka 调用，逐条交给 {@code consumer}。不复制整表快照。
+     *
+     * @param fromInclusiveMs 起始（含）；{@code <=0} 不限
+     * @param toExclusiveMs   结束（不含）；{@code <=0} 不限
+     * @param service         执行消息操作的服务；空白表示不限
+     * @param env             环境名；空白表示不限
+     * @param consumer        每条消息调用一次；为空则忽略
+     */
+    void visitMessagingSpans(long fromInclusiveMs, long toExclusiveMs,
+                             @Nullable String service, @Nullable String env,
+                             @Nullable Consumer<MessagingSpanSlice> consumer);
+
+    /**
      * 已上报过的环境名（去重、排序）。没有环境名的 Span 不计入。
      *
      * @return 环境名列表
