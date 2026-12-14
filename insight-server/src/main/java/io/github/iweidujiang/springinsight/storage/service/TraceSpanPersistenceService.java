@@ -10,6 +10,7 @@ import io.github.iweidujiang.springinsight.storage.impl.TraceSummaryCalculator;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.ServiceOpSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
@@ -2467,6 +2468,7 @@ public class TraceSpanPersistenceService {
      * <p>
      * 若窗口内无该 {@code serviceName} 的本地 Span，但存在以它为 {@code remoteService} 的
      * CLIENT Span（如 JDBC / 外部依赖），则按外部依赖汇总（{@code external=true}）。
+     * 明细超过全量查询上限时不装入整表，只扫这个服务（或指向它的调用），并标明 {@code aggregated=true}。
      * </p>
      *
      * @param serviceName 服务名或外部依赖名
@@ -2511,36 +2513,41 @@ public class TraceSpanPersistenceService {
         long errorCount = 0L;
         Map<String, List<Long>> opDurations = new HashMap<>();
         Map<String, long[]> opErrors = new HashMap<>();
-
-        List<TraceSpan> snap = heavySnapshot();
-        for (TraceSpan s : snap) {
-            if (s == null || !w.contains(n(s.getStartTime()))) {
-                continue;
+        boolean aggregated = isOverSnapshotBudget();
+        boolean localFound;
+        if (aggregated) {
+            spanStore.visitServiceOps(w.fromInclusiveMs(), w.toExclusiveMs(), svc, false,
+                    slice -> accumulateServiceOpStats(slice, durations, opDurations, opErrors));
+            localFound = !durations.isEmpty();
+            if (!localFound) {
+                spanStore.visitServiceOps(w.fromInclusiveMs(), w.toExclusiveMs(), svc, true,
+                        slice -> accumulateServiceOpStats(slice, durations, opDurations, opErrors));
             }
-            if (!svc.equals(s.getServiceName())) {
-                continue;
-            }
-            accumulateServiceOpStats(s, durations, opDurations, opErrors);
-            if (isError(s)) {
-                errorCount++;
-            }
-        }
-
-        boolean localFound = !durations.isEmpty();
-        if (!localFound) {
-            // 外部依赖：统计指向该 remote 的 CLIENT Span
+            errorCount = countErrors(opErrors);
+        } else {
+            List<TraceSpan> snap = heavySnapshot();
             for (TraceSpan s : snap) {
                 if (s == null || !w.contains(n(s.getStartTime()))) {
                     continue;
                 }
-                if (!svc.equals(s.getRemoteService())) {
+                if (!svc.equals(s.getServiceName())) {
                     continue;
                 }
-                accumulateServiceOpStats(s, durations, opDurations, opErrors);
-                if (isError(s)) {
-                    errorCount++;
+                accumulateServiceOpStats(sliceOfService(s), durations, opDurations, opErrors);
+            }
+            localFound = !durations.isEmpty();
+            if (!localFound) {
+                for (TraceSpan s : snap) {
+                    if (s == null || !w.contains(n(s.getStartTime()))) {
+                        continue;
+                    }
+                    if (!svc.equals(s.getRemoteService())) {
+                        continue;
+                    }
+                    accumulateServiceOpStats(sliceOfService(s), durations, opDurations, opErrors);
                 }
             }
+            errorCount = countErrors(opErrors);
         }
 
         boolean found = !durations.isEmpty();
@@ -2572,27 +2579,57 @@ public class TraceSpanPersistenceService {
         body.put("inbound", inbound);
         body.put("recentTraces", getRecentTraceSummaries(
                 w, Math.max(1, recentLimit), svc, "all", null, 0L, null));
+        if (aggregated) {
+            body.put("aggregated", true);
+        }
         return body;
     }
 
+    /**
+     * 把一条服务调用收成汇总行。
+     *
+     * @param span 调用
+     * @return 汇总用的一行
+     */
+    private static ServiceOpSlice sliceOfService(TraceSpan span) {
+        long dur = n(span.getDurationMs());
+        if (dur <= 0 && span.getEndTime() != null) {
+            dur = Math.max(0L, n(span.getEndTime()) - n(span.getStartTime()));
+        }
+        return new ServiceOpSlice(span.getOperationName(), Math.max(0L, dur), isError(span));
+    }
+
     private static void accumulateServiceOpStats(
-            TraceSpan s,
+            ServiceOpSlice slice,
             List<Long> durations,
             Map<String, List<Long>> opDurations,
             Map<String, long[]> opErrors) {
-        long dur = n(s.getDurationMs());
-        if (dur <= 0 && s.getEndTime() != null) {
-            dur = Math.max(0L, n(s.getEndTime()) - n(s.getStartTime()));
+        if (slice == null) {
+            return;
         }
-        dur = Math.max(0L, dur);
+        long dur = Math.max(0L, slice.durationMs());
         durations.add(dur);
-        String op = s.getOperationName() != null && !s.getOperationName().isBlank()
-                ? s.getOperationName().trim() : "(unknown)";
-        opDurations.computeIfAbsent(op, x -> new ArrayList<>()).add(dur);
-        long[] ea = opErrors.computeIfAbsent(op, x -> new long[]{0L});
-        if (isError(s)) {
-            ea[0]++;
+        String op = slice.operationName() != null && !slice.operationName().isBlank()
+                ? slice.operationName().trim() : "(unknown)";
+        opDurations.computeIfAbsent(op, key -> new ArrayList<>()).add(dur);
+        long[] counts = opErrors.computeIfAbsent(op, key -> new long[]{0L});
+        if (slice.error()) {
+            counts[0]++;
         }
+    }
+
+    /**
+     * @param opErrors 各操作的错误次数
+     * @return 错误次数合计
+     */
+    private static long countErrors(Map<String, long[]> opErrors) {
+        long total = 0L;
+        for (long[] counts : opErrors.values()) {
+            if (counts != null && counts.length > 0) {
+                total += counts[0];
+            }
+        }
+        return total;
     }
 
     private static Map<String, Object> emptyServiceKpis() {

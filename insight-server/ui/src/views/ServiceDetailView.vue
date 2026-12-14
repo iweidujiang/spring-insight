@@ -49,15 +49,20 @@
 
     <SiLoading v-if="loading" text="加载中…" />
     <SiAlert v-if="loadError" tone="danger" class="si-svc-detail__alert">{{ loadError }}</SiAlert>
-    <SiAlert v-else-if="!loading && deeplinkHint" tone="warning" role="alert" class="si-svc-detail__alert">{{ deeplinkHint }}</SiAlert>
-    <SiAlert
-      v-else-if="!loading && dropPressureHint"
-      tone="warning"
-      role="status"
-      class="si-svc-detail__alert"
-    >
-      {{ dropPressureHint }}
-    </SiAlert>
+    <template v-else>
+      <SiAlert v-if="!loading && summary?.aggregated" tone="info" class="si-svc-detail__alert">
+        调用记录太多，这一页按这个服务汇总，没有把全部调用装进来。调用量、错误率、慢操作和依赖仍可用；最近链路只保留一部分。
+      </SiAlert>
+      <SiAlert v-if="!loading && deeplinkHint" tone="warning" role="alert" class="si-svc-detail__alert">{{ deeplinkHint }}</SiAlert>
+      <SiAlert
+        v-if="!loading && dropPressureHint"
+        tone="warning"
+        role="status"
+        class="si-svc-detail__alert"
+      >
+        {{ dropPressureHint }}
+      </SiAlert>
+    </template>
 
     <template v-if="!loading && summary">
       <section class="si-svc-detail__kpis" :class="{ 'is-alert': leadKpi.alert }" aria-label="关键指标">

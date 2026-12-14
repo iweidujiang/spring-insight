@@ -7,6 +7,7 @@ import io.github.iweidujiang.springinsight.server.config.InsightServerStoragePro
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.ServiceOpSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
@@ -124,6 +125,12 @@ public class FileSpanStore implements SpanStore {
     public void visitMessagingSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
                                     Consumer<MessagingSpanSlice> consumer) {
         memory.visitMessagingSpans(fromInclusiveMs, toExclusiveMs, service, env, consumer);
+    }
+
+    @Override
+    public void visitServiceOps(long fromInclusiveMs, long toExclusiveMs, String serviceName,
+                                boolean matchRemote, Consumer<ServiceOpSlice> consumer) {
+        memory.visitServiceOps(fromInclusiveMs, toExclusiveMs, serviceName, matchRemote, consumer);
     }
 
     @Override

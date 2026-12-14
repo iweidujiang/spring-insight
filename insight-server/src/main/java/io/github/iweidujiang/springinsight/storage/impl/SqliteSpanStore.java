@@ -9,6 +9,7 @@ import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.ServiceOpSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
@@ -558,6 +559,49 @@ public class SqliteSpanStore implements SpanStore {
                 }
             } catch (SQLException e) {
                 throw new IllegalStateException("SQLite 消息汇总失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    /**
+     * 只读某个服务（或指向它的调用）上的操作名、耗时和是否失败，不把整行 JSON 反序列化成 Span。
+     */
+    @Override
+    public void visitServiceOps(long fromInclusiveMs, long toExclusiveMs, String serviceName,
+                                boolean matchRemote, Consumer<ServiceOpSlice> consumer) {
+        if (consumer == null) {
+            return;
+        }
+        String filter = serviceName == null ? "" : serviceName.trim();
+        if (filter.isEmpty()) {
+            return;
+        }
+        long sinceEpoch = Math.max(0L, fromInclusiveMs);
+        String upperBound = toExclusiveMs > 0L ? " AND start_time < ? " : "";
+        String nameColumn = matchRemote ? "remote_service" : "service_name";
+        String sql = """
+                SELECT json_extract(payload, '$.operationName'), duration_ms, error
+                FROM spans
+                WHERE start_time >= ?
+                """ + upperBound + " AND " + nameColumn + " = ? ";
+        synchronized (lock) {
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                int idx = 1;
+                ps.setLong(idx++, sinceEpoch);
+                if (toExclusiveMs > 0L) {
+                    ps.setLong(idx++, toExclusiveMs);
+                }
+                ps.setString(idx, filter);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        consumer.accept(new ServiceOpSlice(
+                                rs.getString(1),
+                                rs.getLong(2),
+                                rs.getInt(3) != 0));
+                    }
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 服务详情汇总失败: " + e.getMessage(), e);
             }
         }
     }

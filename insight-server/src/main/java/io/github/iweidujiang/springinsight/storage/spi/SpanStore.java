@@ -166,6 +166,19 @@ public interface SpanStore {
                              @Nullable Consumer<MessagingSpanSlice> consumer);
 
     /**
+     * 只扫某一个服务自己的调用，或指向它的调用。不复制整表快照。
+     *
+     * @param fromInclusiveMs 起始（含）；{@code <=0} 不限
+     * @param toExclusiveMs   结束（不含）；{@code <=0} 不限
+     * @param serviceName     服务名或外部依赖名；空白则忽略
+     * @param matchRemote     {@code false} 按执行方；{@code true} 按远端
+     * @param consumer        每条调用一次；为空则忽略
+     */
+    void visitServiceOps(long fromInclusiveMs, long toExclusiveMs,
+                         @Nullable String serviceName, boolean matchRemote,
+                         @Nullable Consumer<ServiceOpSlice> consumer);
+
+    /**
      * 已上报过的环境名（去重、排序）。没有环境名的 Span 不计入。
      *
      * @return 环境名列表

@@ -111,6 +111,58 @@ class TraceListFilterTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> recent = (List<Map<String, Object>>) summary.get("recentTraces");
         assertEquals(3, recent.size());
+        assertNotEquals(Boolean.TRUE, summary.get("aggregated"));
+    }
+
+    @Test
+    void serviceDetailSummary_overBudgetStillShowsKpisSlowOpsAndDeps() {
+        long now = System.currentTimeMillis();
+        TraceSpan fast = span("sca-order", "t1", "GET /order/ping", true, now - 1_000, 20);
+        TraceSpan slow = span("sca-order", "t2", "GET /order/create", true, now - 2_000, 500);
+        TraceSpan err = span("sca-order", "t3", "GET /order/create", false, now - 3_000, 800);
+        err.setRemoteService("sca-product");
+        TraceSpan other = span("sca-user", "t4", "GET /user/score/1", true, now - 500, 40);
+        TraceSpan jdbc = span("sca-user", "t-jdbc", "DB CALL", true, now - 400, 30);
+        jdbc.setSpanId("t-jdbc-client");
+        jdbc.setComponent("JDBC");
+        jdbc.setRemoteService("h2:mem:sca_user_demo");
+
+        InsightServerStorageProperties storage = new InsightServerStorageProperties();
+        storage.setSnapshotQueryMaxSpans(1);
+        InMemorySpanStore store = new InMemorySpanStore(storage, "memory");
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, storage);
+        persistence.saveTraceSpans(List.of(fast, slow, err, other, jdbc));
+
+        Map<String, Object> summary = persistence.getServiceDetailSummary("sca-order", 24, 10, 5);
+        assertEquals(Boolean.TRUE, summary.get("aggregated"));
+        assertEquals(true, summary.get("found"));
+        assertEquals(false, summary.get("external"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) summary.get("kpis");
+        assertEquals(3, ((Number) kpis.get("span_count")).intValue());
+        assertEquals(1, ((Number) kpis.get("error_count")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> slowOps = (List<Map<String, Object>>) summary.get("slowOperations");
+        assertFalse(slowOps.isEmpty());
+        assertEquals("GET /order/create", slowOps.get(0).get("operationName"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> outbound = (List<Map<String, Object>>) summary.get("outbound");
+        assertEquals(1, outbound.size());
+        assertEquals("sca-product", outbound.get(0).get("target_service"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> recent = (List<Map<String, Object>>) summary.get("recentTraces");
+        assertEquals(3, recent.size());
+
+        Map<String, Object> external = persistence.getServiceDetailSummary("h2:mem:sca_user_demo", 24, 10, 5);
+        assertEquals(Boolean.TRUE, external.get("aggregated"));
+        assertEquals(true, external.get("found"));
+        assertEquals(true, external.get("external"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> externalKpis = (Map<String, Object>) external.get("kpis");
+        assertEquals(1, ((Number) externalKpis.get("span_count")).intValue());
     }
 
     @Test

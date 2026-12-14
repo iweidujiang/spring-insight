@@ -6,6 +6,7 @@ import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.ServiceOpSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.SpanStore;
@@ -331,6 +332,43 @@ public class InMemorySpanStore implements SpanStore {
         }
         String component = span.getComponent().trim();
         return "RABBITMQ".equalsIgnoreCase(component) || "KAFKA".equalsIgnoreCase(component);
+    }
+
+    /**
+     * 在已有列表上挑出某个服务自己的调用，或指向它的调用，不另复制整表。
+     */
+    @Override
+    public void visitServiceOps(long fromInclusiveMs, long toExclusiveMs, String serviceName,
+                                boolean matchRemote, Consumer<ServiceOpSlice> consumer) {
+        if (consumer == null) {
+            return;
+        }
+        String filter = serviceName == null ? "" : serviceName.trim();
+        if (filter.isEmpty()) {
+            return;
+        }
+        synchronized (lock) {
+            for (TraceSpan span : spans) {
+                if (span == null) {
+                    continue;
+                }
+                String name = matchRemote ? span.getRemoteService() : span.getServiceName();
+                if (name == null || !filter.equals(name)) {
+                    continue;
+                }
+                long start = n(span.getStartTime());
+                if (fromInclusiveMs > 0L && start < fromInclusiveMs) {
+                    continue;
+                }
+                if (toExclusiveMs > 0L && start >= toExclusiveMs) {
+                    continue;
+                }
+                consumer.accept(new ServiceOpSlice(
+                        span.getOperationName(),
+                        ServiceAggregateCalculator.durationOf(span),
+                        ServiceAggregateCalculator.isError(span)));
+            }
+        }
     }
 
     @Override

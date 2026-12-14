@@ -486,6 +486,7 @@ export class ApiService {
       queueCapacity: number
       updatedEpochMs: number
     } | null
+    aggregated?: boolean
   }> {
     const encoded = encodeURIComponent(serviceName)
     const qs = new URLSearchParams({
@@ -537,7 +538,8 @@ export class ApiService {
         : Array.isArray(raw.recent_traces)
           ? raw.recent_traces
           : [],
-      dropStats: normalizeDropStats(raw.drop_stats ?? raw.dropStats)
+      dropStats: normalizeDropStats(raw.drop_stats ?? raw.dropStats),
+      aggregated: raw?.aggregated === true
     }
   }
 

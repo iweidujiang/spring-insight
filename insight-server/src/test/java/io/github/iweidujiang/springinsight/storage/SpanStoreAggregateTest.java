@@ -225,6 +225,80 @@ class SpanStoreAggregateTest {
     }
 
     @Test
+    void sqliteServiceDetailOverBudgetKeepsKpisAndDependency() {
+        SqliteSpanStore store = sqlite(100);
+        try {
+            long now = System.currentTimeMillis();
+            TraceSpan fast = new TraceSpan();
+            fast.setServiceName("sca-order");
+            fast.setTraceId("t1");
+            fast.setSpanId("t1-root");
+            fast.setOperationName("GET /order/ping");
+            fast.setSuccess(true);
+            fast.setStartTime(now - 1_000L);
+            fast.setDurationMs(20L);
+
+            TraceSpan err = new TraceSpan();
+            err.setServiceName("sca-order");
+            err.setTraceId("t3");
+            err.setSpanId("t3-root");
+            err.setOperationName("GET /order/create");
+            err.setSuccess(false);
+            err.setStatusCode("ERROR");
+            err.setRemoteService("sca-product");
+            err.setStartTime(now - 3_000L);
+            err.setDurationMs(800L);
+
+            TraceSpan other = new TraceSpan();
+            other.setServiceName("sca-user");
+            other.setTraceId("t4");
+            other.setSpanId("t4-root");
+            other.setOperationName("GET /user/score/1");
+            other.setSuccess(true);
+            other.setStartTime(now - 500L);
+            other.setDurationMs(40L);
+
+            TraceSpan jdbc = new TraceSpan();
+            jdbc.setServiceName("sca-user");
+            jdbc.setTraceId("t-jdbc");
+            jdbc.setSpanId("t-jdbc-client");
+            jdbc.setComponent("JDBC");
+            jdbc.setOperationName("DB CALL");
+            jdbc.setRemoteService("h2:mem:sca_user_demo");
+            jdbc.setSuccess(true);
+            jdbc.setStartTime(now - 400L);
+            jdbc.setDurationMs(30L);
+            store.saveAll(List.of(fast, err, other, jdbc));
+
+            InsightServerStorageProperties budget = props(100);
+            budget.setSnapshotQueryMaxSpans(1);
+            TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, budget);
+            Map<String, Object> body = persistence.getServiceDetailSummary("sca-order", 24, 10, 5);
+            assertEquals(Boolean.TRUE, body.get("aggregated"));
+            assertEquals(false, body.get("external"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> kpis = (Map<String, Object>) body.get("kpis");
+            assertEquals(2, ((Number) kpis.get("span_count")).intValue());
+            assertEquals(1, ((Number) kpis.get("error_count")).intValue());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> slowOps = (List<Map<String, Object>>) body.get("slowOperations");
+            assertEquals("GET /order/create", slowOps.get(0).get("operationName"));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> outbound = (List<Map<String, Object>>) body.get("outbound");
+            assertEquals(1, outbound.size());
+            assertEquals("sca-product", outbound.get(0).get("target_service"));
+
+            Map<String, Object> external = persistence.getServiceDetailSummary("h2:mem:sca_user_demo", 24, 10, 5);
+            assertEquals(true, external.get("external"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> externalKpis = (Map<String, Object>) external.get("kpis");
+            assertEquals(1, ((Number) externalKpis.get("span_count")).intValue());
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void sqliteAggregateRetainsFarLessThanSnapshot() {
         int count = 50_000;
         SqliteSpanStore store = sqlite(count + 10);
