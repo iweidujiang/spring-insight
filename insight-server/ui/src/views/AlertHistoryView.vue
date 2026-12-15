@@ -1,9 +1,6 @@
 <template>
   <div class="si-page fade-in si-alerts-page">
     <SiPageHeader title="告警历史" icon="Bell">
-      <template #description>
-        最近触发、恢复、升级与冷却结束记录（进程内保留，重启后清空）。同一条告警在恢复前反复触发时只累加次数，恢复后再记新的一行。可按服务、时间窗与事件类型筛选；地址栏可分享。
-      </template>
       <SiFilterBar
         v-model:service="selectedService"
         v-model:window="observationWindow"
