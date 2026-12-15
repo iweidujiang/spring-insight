@@ -118,7 +118,7 @@ class InsightAlertSchedulerTest {
     }
 
     /**
-     * 冷却结束后仍触发：先记 cooldown_end，再记第二次 fire；冷却期内不刷冷却历史。
+     * 冷却结束后仍触发：记一条冷却结束，同一次触发累加次数，不另开一行。
      *
      * @throws IOException 起本地 HTTP 失败
      */
@@ -147,9 +147,13 @@ class InsightAlertSchedulerTest {
 
         List<Map<String, Object>> hist = history.recent(20);
         assertEquals(1, hist.stream().filter(r -> "cooldown_end".equals(r.get("event"))).count());
-        assertEquals(2, hist.stream().filter(r -> "fire".equals(r.get("event"))).count());
-        assertEquals("cooldown_end", hist.get(1).get("event"));
+        List<Map<String, Object>> fires = hist.stream().filter(r -> "fire".equals(r.get("event"))).toList();
+        assertEquals(1, fires.size());
+        assertEquals(2, ((Number) fires.get(0).get("fireCount")).intValue());
+        assertTrue(String.valueOf(fires.get(0).get("tracesPath")).startsWith("/"));
+        assertTrue(String.valueOf(fires.get(0).get("servicePath")).startsWith("/"));
         assertEquals("fire", hist.get(0).get("event"));
+        assertEquals("cooldown_end", hist.get(1).get("event"));
     }
 
     /**

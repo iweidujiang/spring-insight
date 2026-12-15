@@ -11,6 +11,7 @@ import java.util.UUID;
 
 /**
  * 进程内告警历史环形缓冲（触发 / 恢复 / 升级 / 冷却结束）；重启清空。
+ * 同一服务、同一指标在恢复前再次触发时，累加这一行的次数，不另开一行。
  *
  * @author 苏渡苇
  * @since 2026-11-10
@@ -93,17 +94,92 @@ public class AlertHistoryStore {
             row.put("matchedConditions", matchedConditions);
         }
         int window = windowMinutes == null || windowMinutes <= 0 ? 15 : windowMinutes;
-        Map<String, Object> links = AlertConsoleLinks.build("", serviceName, metric, window);
-        row.put("windowMinutes", window);
-        row.put("hours", links.get("hours"));
-        row.put("tracesPath", links.get("tracesPath"));
-        row.put("servicePath", links.get("servicePath"));
+        applyLinks(row, serviceName, metric, window);
         synchronized (events) {
+            if (EVENT_FIRE.equals(row.get("event"))) {
+                Map<String, Object> open = findOpenFire(
+                        String.valueOf(row.get("serviceName")),
+                        String.valueOf(row.get("metric")));
+                if (open != null) {
+                    foldFire(open, row);
+                    events.remove(open);
+                    events.addFirst(open);
+                    return;
+                }
+                row.put("fireCount", 1);
+                row.put("firstAt", row.get("at"));
+                row.put("firstAtEpochMs", row.get("atEpochMs"));
+            }
             events.addFirst(row);
             while (events.size() > MAX_EVENTS) {
                 events.removeLast();
             }
         }
+    }
+
+    /**
+     * 把这一次触发并进尚未恢复的那一行：次数加一，时间和值改成最近一次，深链和编号保留。
+     */
+    private static void foldFire(Map<String, Object> open, Map<String, Object> incoming) {
+        open.put("fireCount", toCount(open.get("fireCount")) + 1);
+        copyIfPresent(incoming, open, "value");
+        copyIfPresent(incoming, open, "threshold");
+        copyIfPresent(incoming, open, "matchedConditions");
+        open.put("at", incoming.get("at"));
+        open.put("atEpochMs", incoming.get("atEpochMs"));
+        open.put("delivered", incoming.get("delivered"));
+        open.put("windowMinutes", incoming.get("windowMinutes"));
+        open.put("hours", incoming.get("hours"));
+        open.put("tracesPath", incoming.get("tracesPath"));
+        open.put("servicePath", incoming.get("servicePath"));
+    }
+
+    /**
+     * 从新到旧找到尚未被恢复关掉的同一次触发。
+     */
+    private Map<String, Object> findOpenFire(String serviceName, String metric) {
+        for (Map<String, Object> row : events) {
+            if (!sameAlert(serviceName, metric, row)) {
+                continue;
+            }
+            String event = String.valueOf(row.getOrDefault("event", ""));
+            if (EVENT_RECOVER.equals(event)) {
+                return null;
+            }
+            if (EVENT_FIRE.equals(event)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private static boolean sameAlert(String serviceName, String metric, Map<String, Object> row) {
+        if (!serviceName.equals(String.valueOf(row.getOrDefault("serviceName", "")))) {
+            return false;
+        }
+        String rowMetric = String.valueOf(row.getOrDefault("metric", ""));
+        return metric.equals(rowMetric) || metric.isEmpty() || rowMetric.isEmpty();
+    }
+
+    private static void applyLinks(Map<String, Object> row, String serviceName, String metric, int window) {
+        Map<String, Object> links = AlertConsoleLinks.build("", serviceName, metric, window);
+        row.put("windowMinutes", window);
+        row.put("hours", links.get("hours"));
+        row.put("tracesPath", links.get("tracesPath"));
+        row.put("servicePath", links.get("servicePath"));
+    }
+
+    private static void copyIfPresent(Map<String, Object> from, Map<String, Object> to, String key) {
+        if (from.containsKey(key)) {
+            to.put(key, from.get(key));
+        }
+    }
+
+    private static int toCount(Object raw) {
+        if (raw instanceof Number number) {
+            return Math.max(1, number.intValue());
+        }
+        return 1;
     }
 
     /**

@@ -315,8 +315,10 @@ export class ApiService {
       at: string
       atEpochMs: number
       durationMinutes: number | null
-      delivered: boolean
-      windowMinutes: number | null
+        delivered: boolean
+        fireCount: number | null
+        firstAtEpochMs: number | null
+        windowMinutes: number | null
       hours: number | null
       tracesPath: string | null
       servicePath: string | null
@@ -345,6 +347,9 @@ export class ApiService {
             ? null
             : Number(raw.durationMinutes ?? raw.duration_minutes),
         delivered: Boolean(raw?.delivered),
+        fireCount: raw?.fireCount == null || raw?.fireCount === '' ? null : Number(raw.fireCount),
+        firstAtEpochMs:
+          raw?.firstAtEpochMs == null || raw?.firstAtEpochMs === '' ? null : Number(raw.firstAtEpochMs),
         windowMinutes:
           raw?.windowMinutes == null && raw?.window_minutes == null
             ? null

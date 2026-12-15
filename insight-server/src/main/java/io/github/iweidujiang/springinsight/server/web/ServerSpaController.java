@@ -36,6 +36,8 @@ public class ServerSpaController {
             "/error-analysis",
             "/jdbc",
             "/redis",
+            "/messaging",
+            "/alerts",
             "/settings",
             "/about",
             "/login"

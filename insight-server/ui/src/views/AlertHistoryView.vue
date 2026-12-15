@@ -2,7 +2,7 @@
   <div class="si-page fade-in si-alerts-page">
     <SiPageHeader title="告警历史" icon="Bell">
       <template #description>
-        最近触发、恢复、升级与冷却结束记录（进程内保留，重启后清空）。可按服务、时间窗与事件类型筛选；地址栏可分享。
+        最近触发、恢复、升级与冷却结束记录（进程内保留，重启后清空）。同一条告警在恢复前反复触发时只累加次数，恢复后再记新的一行。可按服务、时间窗与事件类型筛选；地址栏可分享。
       </template>
       <SiFilterBar
         v-model:service="selectedService"
@@ -118,6 +118,8 @@ type AlertHistoryRow = {
   at: string
   atEpochMs: number
   durationMinutes: number | null
+  fireCount: number | null
+  firstAtEpochMs: number | null
   delivered: boolean
   windowMinutes?: number | null
   hours?: number | null
@@ -206,6 +208,11 @@ const formatValue = (row: AlertHistoryRow) => {
   return Number.isInteger(v) ? String(v) : v.toFixed(2)
 }
 
+const fireCountOf = (row: AlertHistoryRow) => {
+  const n = Number(row.fireCount)
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1
+}
+
 const hoursOf = (row: AlertHistoryRow) => {
   const h = Number(row.hours)
   if (Number.isFinite(h) && h >= 1) return Math.floor(h)
@@ -240,7 +247,24 @@ const columns: SiColumn<AlertHistoryRow>[] = [
     value: (row) =>
       row.durationMinutes == null ? '—' : `${Math.floor(row.durationMinutes)} 分`
   },
-  { key: 'when', label: '时间', value: (row) => formatWhen(row) },
+  {
+    key: 'count',
+    label: '次数',
+    value: (row) => (String(row.event || '').toLowerCase() === 'fire' ? String(fireCountOf(row)) : '—'),
+    title: (row) => {
+      if (String(row.event || '').toLowerCase() !== 'fire' || fireCountOf(row) <= 1) return undefined
+      const first = row.firstAtEpochMs && row.firstAtEpochMs > 0
+        ? new Date(row.firstAtEpochMs).toLocaleString()
+        : ''
+        return first ? `首次 ${first}` : `已触发 ${fireCountOf(row)} 次`
+    }
+  },
+  {
+    key: 'when',
+    label: '时间',
+    value: (row) => formatWhen(row),
+    title: (row) => (fireCountOf(row) > 1 ? '最近一次触发' : undefined)
+  },
   { key: 'links', label: '深链', cellClass: 'si-alerts__col-links' }
 ]
 
