@@ -371,6 +371,27 @@ public class InMemorySpanStore implements SpanStore {
         }
     }
 
+    /**
+     * 在已有列表上按服务取最晚开始时间，不另复制整表。
+     */
+    @Override
+    public Map<String, Long> lastActivityEpochMsByService() {
+        Map<String, Long> last = new LinkedHashMap<>();
+        synchronized (lock) {
+            for (TraceSpan span : spans) {
+                if (span == null || span.getServiceName() == null || span.getServiceName().isBlank()) {
+                    continue;
+                }
+                long start = n(span.getStartTime());
+                if (start <= 0L) {
+                    continue;
+                }
+                last.merge(span.getServiceName(), start, Math::max);
+            }
+        }
+        return last;
+    }
+
     @Override
     public List<TraceSpan> snapshotErrors(long fromInclusiveMs, long toExclusiveMs, String env) {
         synchronized (lock) {

@@ -179,6 +179,13 @@ public interface SpanStore {
                          @Nullable Consumer<ServiceOpSlice> consumer);
 
     /**
+     * 各服务最近一次 Span 开始时间。不复制整表快照。
+     *
+     * @return 服务名 → 最晚开始时间（毫秒）；没有服务名或开始时间的不计入
+     */
+    Map<String, Long> lastActivityEpochMsByService();
+
+    /**
      * 已上报过的环境名（去重、排序）。没有环境名的 Span 不计入。
      *
      * @return 环境名列表

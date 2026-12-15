@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -131,6 +132,11 @@ public class FileSpanStore implements SpanStore {
     public void visitServiceOps(long fromInclusiveMs, long toExclusiveMs, String serviceName,
                                 boolean matchRemote, Consumer<ServiceOpSlice> consumer) {
         memory.visitServiceOps(fromInclusiveMs, toExclusiveMs, serviceName, matchRemote, consumer);
+    }
+
+    @Override
+    public Map<String, Long> lastActivityEpochMsByService() {
+        return memory.lastActivityEpochMsByService();
     }
 
     @Override

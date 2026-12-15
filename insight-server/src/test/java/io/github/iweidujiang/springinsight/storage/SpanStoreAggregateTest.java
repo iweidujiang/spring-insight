@@ -299,6 +299,50 @@ class SpanStoreAggregateTest {
     }
 
     @Test
+    void sqliteLastActivityOverBudgetKeepsNewestStart() {
+        SqliteSpanStore store = sqlite(100);
+        try {
+            long now = System.currentTimeMillis();
+            TraceSpan older = new TraceSpan();
+            older.setServiceName("sca-order");
+            older.setTraceId("t-old");
+            older.setSpanId("t-old-root");
+            older.setOperationName("GET /order/1");
+            older.setSuccess(true);
+            older.setStartTime(now - 5_000L);
+            older.setDurationMs(20L);
+
+            TraceSpan newer = new TraceSpan();
+            newer.setServiceName("sca-order");
+            newer.setTraceId("t-new");
+            newer.setSpanId("t-new-root");
+            newer.setOperationName("GET /order/2");
+            newer.setSuccess(true);
+            newer.setStartTime(now - 800L);
+            newer.setDurationMs(30L);
+
+            TraceSpan user = new TraceSpan();
+            user.setServiceName("sca-user");
+            user.setTraceId("t-user");
+            user.setSpanId("t-user-root");
+            user.setOperationName("GET /user/1");
+            user.setSuccess(true);
+            user.setStartTime(now - 2_000L);
+            user.setDurationMs(15L);
+            store.saveAll(List.of(older, newer, user));
+
+            InsightServerStorageProperties budget = props(100);
+            budget.setSnapshotQueryMaxSpans(1);
+            TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, budget);
+            Map<String, Long> last = persistence.getLastActivityEpochMsByService();
+            assertEquals(now - 800L, last.get("sca-order"));
+            assertEquals(now - 2_000L, last.get("sca-user"));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void sqliteAggregateRetainsFarLessThanSnapshot() {
         int count = 50_000;
         SqliteSpanStore store = sqlite(count + 10);

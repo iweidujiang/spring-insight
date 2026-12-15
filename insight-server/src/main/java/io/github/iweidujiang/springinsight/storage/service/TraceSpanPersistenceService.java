@@ -405,30 +405,13 @@ public class TraceSpanPersistenceService {
 
     /**
      * 各服务最近一次 Span 开始时间（全库，不受查询时间窗限制）。
-     * <p>超过快照预算时返回空 Map（存活降级为未知，避免全量扫描）。</p>
+     * <p>按服务取最晚开始时间，明细再多也不装入整表。</p>
      *
      * @return serviceName → max(startTime)；无 Span 的服务不会出现
      */
     public Map<String, Long> getLastActivityEpochMsByService() {
-        if (isOverSnapshotBudget()) {
-            return Map.of();
-        }
-        Map<String, Long> lastByService = new HashMap<>();
-        for (TraceSpan s : spanStore.snapshot()) {
-            if (s == null) {
-                continue;
-            }
-            String name = s.getServiceName();
-            if (name == null || name.isBlank()) {
-                continue;
-            }
-            long start = n(s.getStartTime());
-            if (start <= 0L) {
-                continue;
-            }
-            lastByService.merge(name, start, Math::max);
-        }
-        return lastByService;
+        Map<String, Long> last = spanStore.lastActivityEpochMsByService();
+        return last == null ? Map.of() : last;
     }
 
     /**

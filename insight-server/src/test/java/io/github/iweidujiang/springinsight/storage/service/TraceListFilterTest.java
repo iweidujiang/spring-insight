@@ -166,6 +166,28 @@ class TraceListFilterTest {
     }
 
     @Test
+    void lastActivity_overBudgetKeepsNewestStartPerService() {
+        long now = System.currentTimeMillis();
+        TraceSpan older = span("sca-order", "t-old", "GET /order/1", true, now - 5_000, 20);
+        TraceSpan newer = span("sca-order", "t-new", "GET /order/2", true, now - 800, 30);
+        TraceSpan user = span("sca-user", "t-user", "GET /user/1", true, now - 2_000, 15);
+        TraceSpan blank = span("  ", "t-blank", "GET /x", true, now - 100, 10);
+        TraceSpan noStart = span("sca-gateway", "t-zero", "GET /", true, 0, 10);
+
+        InsightServerStorageProperties storage = new InsightServerStorageProperties();
+        storage.setSnapshotQueryMaxSpans(1);
+        InMemorySpanStore store = new InMemorySpanStore(storage, "memory");
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, storage);
+        persistence.saveTraceSpans(List.of(older, newer, user, blank, noStart));
+
+        Map<String, Long> last = persistence.getLastActivityEpochMsByService();
+        assertEquals(now - 800, last.get("sca-order"));
+        assertEquals(now - 2_000, last.get("sca-user"));
+        assertFalse(last.containsKey("sca-gateway"));
+        assertFalse(last.containsKey("  "));
+    }
+
+    @Test
     void filterByRemoteService_includesJdbcCalleeTraces() {
         long now = System.currentTimeMillis();
         TraceSpan server = span("sca-user", "t-jdbc", "GET /user/jdbc/slow", true, now - 1_000, 700);

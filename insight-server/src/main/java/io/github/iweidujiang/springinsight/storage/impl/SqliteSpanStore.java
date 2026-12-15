@@ -606,6 +606,37 @@ public class SqliteSpanStore implements SpanStore {
         }
     }
 
+    /**
+     * 按服务取最晚开始时间，只读分组结果，不把整行 JSON 反序列化成 Span。
+     */
+    @Override
+    public Map<String, Long> lastActivityEpochMsByService() {
+        String sql = """
+                SELECT service_name, MAX(start_time)
+                FROM spans
+                WHERE service_name IS NOT NULL AND TRIM(service_name) != ''
+                  AND start_time > 0
+                GROUP BY service_name
+                """;
+        Map<String, Long> last = new LinkedHashMap<>();
+        synchronized (lock) {
+            try (PreparedStatement ps = connection.prepareStatement(sql);
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String name = rs.getString(1);
+                    long start = rs.getLong(2);
+                    if (name == null || name.isBlank() || start <= 0L) {
+                        continue;
+                    }
+                    last.put(name, start);
+                }
+            } catch (SQLException e) {
+                throw new IllegalStateException("SQLite 最近上报汇总失败: " + e.getMessage(), e);
+            }
+        }
+        return last;
+    }
+
     @Override
     public List<ServiceAggregate> aggregateSnapshot(long sinceEpoch, String service) {
         return aggregateSnapshot(Math.max(0L, sinceEpoch), 0L, service, null);
