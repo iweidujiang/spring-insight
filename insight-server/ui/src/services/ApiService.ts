@@ -1265,6 +1265,23 @@ export class ApiService {
     })
   }
 
+  /** 保存上报口令与控制台登录。口令留空表示不改，服务端只存校验值。 */
+  static async saveSecurity(body: {
+    ingestRequired: boolean
+    ingestToken: string
+    uiAuthEnabled: boolean
+    uiUsername: string
+    uiPassword: string
+    viewerEnabled: boolean
+    viewerUsername: string
+    viewerPassword: string
+  }): Promise<Record<string, unknown>> {
+    return request('/settings/security', {
+      method: 'PUT',
+      data: body
+    })
+  }
+
   /** 告警 Webhook 预览；send=true 时真正 POST 样本（不计冷却） */
   /** 按渠道预览或试发样本。密钥留空时使用已保存的值。 */
   static async testAlertChannel(body: Record<string, unknown>): Promise<Record<string, unknown>> {

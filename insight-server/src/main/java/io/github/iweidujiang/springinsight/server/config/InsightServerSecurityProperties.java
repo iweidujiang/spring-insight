@@ -33,6 +33,16 @@ public class InsightServerSecurityProperties {
     private String ingestTokenHash = "";
 
     /**
+     * 控制台保存的管理员密码校验值。非空时不再使用 {@link #uiPassword} 原文。
+     */
+    private String uiPasswordHash = "";
+
+    /**
+     * 控制台保存的只读密码校验值。非空时不再使用 {@link #viewerPassword} 原文。
+     */
+    private String viewerPasswordHash = "";
+
+    /**
      * 是否启用控制台 UI API 登录
      */
     private boolean uiAuthEnabled = false;
@@ -95,11 +105,43 @@ public class InsightServerSecurityProperties {
      * @return 校验值；未配置返回空串
      */
     public String normalizedIngestTokenHash() {
-        String raw = ingestTokenHash == null ? "" : ingestTokenHash.trim();
-        if (raw.length() >= 7 && raw.regionMatches(true, 0, "sha256:", 0, 7)) {
-            raw = raw.substring(7).trim();
+        return normalizeHash(ingestTokenHash);
+    }
+
+    /**
+     * @return 是否已保存管理员密码校验值
+     */
+    public boolean isUiPasswordHashConfigured() {
+        return StringUtils.hasText(normalizedUiPasswordHash());
+    }
+
+    /**
+     * @return 管理员密码校验值；未配置为空串
+     */
+    public String normalizedUiPasswordHash() {
+        return normalizeHash(uiPasswordHash);
+    }
+
+    /**
+     * @return 是否已保存只读密码校验值
+     */
+    public boolean isViewerPasswordHashConfigured() {
+        return StringUtils.hasText(normalizedViewerPasswordHash());
+    }
+
+    /**
+     * @return 只读密码校验值；未配置为空串
+     */
+    public String normalizedViewerPasswordHash() {
+        return normalizeHash(viewerPasswordHash);
+    }
+
+    private static String normalizeHash(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.length() >= 7 && value.regionMatches(true, 0, "sha256:", 0, 7)) {
+            value = value.substring(7).trim();
         }
-        return raw.toLowerCase(Locale.ROOT);
+        return value.toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -122,7 +164,7 @@ public class InsightServerSecurityProperties {
     public boolean isViewerLoginActive() {
         return uiAuthEnabled && viewerEnabled
                 && StringUtils.hasText(normalizedViewerUsername())
-                && StringUtils.hasText(viewerPassword);
+                && (StringUtils.hasText(viewerPassword) || isViewerPasswordHashConfigured());
     }
 
     /**

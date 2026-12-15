@@ -82,9 +82,14 @@ export async function fetchAuthStatus(): Promise<{
   uiAuthEnabled: boolean
   ingestAuthEnabled: boolean
   ingestTokenHashed: boolean
+  ingestTokenConfigured: boolean
+  uiUsername: string
+  uiPasswordConfigured: boolean
   authenticated: boolean
   viewerEnabled: boolean
   viewerActive: boolean
+  viewerUsername: string
+  viewerPasswordConfigured: boolean
   role: string
 }> {
   const token = getUiToken()
@@ -98,8 +103,13 @@ export async function fetchAuthStatus(): Promise<{
     uiAuthEnabled,
     ingestAuthEnabled: !!data.ingestAuthEnabled,
     ingestTokenHashed: !!data.ingestTokenHashed,
+    ingestTokenConfigured: !!data.ingestTokenConfigured,
+    uiUsername: String(data.uiUsername || 'admin'),
+    uiPasswordConfigured: !!data.uiPasswordConfigured,
     viewerEnabled: !!data.viewerEnabled,
     viewerActive: !!data.viewerActive,
+    viewerUsername: String(data.viewerUsername || 'viewer'),
+    viewerPasswordConfigured: !!data.viewerPasswordConfigured,
     role,
     // 未开登录视为已通过；开了登录则以服务端校验为准（缺字段时回退为「有本地 token」）
     authenticated: uiAuthEnabled

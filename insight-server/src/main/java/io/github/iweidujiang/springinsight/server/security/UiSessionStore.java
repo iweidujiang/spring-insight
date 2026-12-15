@@ -81,17 +81,33 @@ public class UiSessionStore {
      * 管理员密码优先。只读开关关掉，或没配只读密码时，只读账号登不上。
      */
     private String matchRole(String username, String password) {
-        if (StringUtils.hasText(securityProperties.normalizedUiPassword())
-                && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedUiUsername(), username)
-                && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedUiPassword(), password)) {
+        if (passwordOk(securityProperties.isUiPasswordHashConfigured(),
+                securityProperties.normalizedUiPasswordHash(),
+                securityProperties.normalizedUiPassword(),
+                password)
+                && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedUiUsername(), username)) {
             return UiRole.ADMIN;
         }
         if (securityProperties.isViewerLoginActive()
                 && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedViewerUsername(), username)
-                && InsightTokenSupport.equalsConstantTime(securityProperties.normalizedViewerPassword(), password)) {
+                && passwordOk(securityProperties.isViewerPasswordHashConfigured(),
+                securityProperties.normalizedViewerPasswordHash(),
+                securityProperties.normalizedViewerPassword(),
+                password)) {
             return UiRole.VIEWER;
         }
         return null;
+    }
+
+    /**
+     * 有校验值时只比对校验值，否则比对启动环境里的原文。
+     */
+    private static boolean passwordOk(boolean hashConfigured, String hash, String plaintext, String provided) {
+        if (hashConfigured) {
+            return IngestTokenVerifier.matchesStoredHash(hash, provided);
+        }
+        return StringUtils.hasText(plaintext)
+                && InsightTokenSupport.equalsConstantTime(plaintext, provided == null ? "" : provided);
     }
 
     private Session liveSession(String token) {

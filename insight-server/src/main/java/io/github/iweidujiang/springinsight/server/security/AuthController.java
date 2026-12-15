@@ -28,14 +28,19 @@ public class AuthController {
 
     private final InsightServerSecurityProperties securityProperties;
     private final UiSessionStore sessionStore;
+    private final ConsoleSecurityService consoleSecurityService;
 
     /**
-     * @param securityProperties 安全配置
-     * @param sessionStore       会话表
+     * @param securityProperties    安全配置
+     * @param sessionStore          会话表
+     * @param consoleSecurityService 设置页保存的安全状态
      */
-    public AuthController(InsightServerSecurityProperties securityProperties, UiSessionStore sessionStore) {
+    public AuthController(InsightServerSecurityProperties securityProperties,
+                          UiSessionStore sessionStore,
+                          ConsoleSecurityService consoleSecurityService) {
         this.securityProperties = securityProperties;
         this.sessionStore = sessionStore;
+        this.consoleSecurityService = consoleSecurityService;
     }
 
     /**
@@ -51,12 +56,8 @@ public class AuthController {
     @GetMapping("/status")
     public ResponseEntity<Map<String, Object>> status(HttpServletRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
+        body.putAll(consoleSecurityService.publicSecurity());
         boolean uiAuthEnabled = securityProperties.isUiAuthEnabled();
-        body.put("uiAuthEnabled", uiAuthEnabled);
-        body.put("ingestAuthEnabled", securityProperties.isIngestAuthActive());
-        body.put("ingestTokenHashed", securityProperties.isIngestTokenHashConfigured());
-        body.put("viewerEnabled", securityProperties.isViewerEnabled());
-        body.put("viewerActive", securityProperties.isViewerLoginActive());
         if (!uiAuthEnabled) {
             body.put("authenticated", true);
             body.put("role", UiRole.ADMIN);
@@ -84,7 +85,8 @@ public class AuthController {
             body.put("message", "ui auth disabled");
             return ResponseEntity.ok(body);
         }
-        if (!StringUtils.hasText(securityProperties.normalizedUiPassword())) {
+        if (!securityProperties.isUiPasswordHashConfigured()
+                && !StringUtils.hasText(securityProperties.normalizedUiPassword())) {
             body.put("success", false);
             body.put("message", "ui-password not configured");
             return ResponseEntity.badRequest().body(body);

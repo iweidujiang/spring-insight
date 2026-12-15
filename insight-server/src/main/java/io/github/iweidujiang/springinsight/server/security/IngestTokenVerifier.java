@@ -35,6 +35,23 @@ public final class IngestTokenVerifier {
     }
 
     /**
+     * 已保存的校验值是否对得上这次输入。
+     *
+     * @param storedHash 校验值；可带 {@code sha256:} 前缀
+     * @param provided   原文；可空
+     * @return 通过时为 true
+     */
+    public static boolean matchesStoredHash(String storedHash, String provided) {
+        String expected = storedHash == null ? "" : storedHash.trim();
+        if (expected.length() >= 7 && expected.regionMatches(true, 0, "sha256:", 0, 7)) {
+            expected = expected.substring(7).trim();
+        }
+        expected = expected.toLowerCase(java.util.Locale.ROOT);
+        String actual = provided == null ? "" : provided.trim();
+        return InsightTokenSupport.equalsConstantTime(expected, sha256Hex(actual));
+    }
+
+    /**
      * 口令的 SHA-256，小写十六进制。
      *
      * @param token 口令原文；空串也可算

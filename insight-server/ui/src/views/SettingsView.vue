@@ -737,7 +737,7 @@
           </div>
         </section>
 
-        <!-- 安全（只读状态 + 配置指引；开关在 application.yml / 环境变量） -->
+        <!-- 安全：在本页保存，立刻生效 -->
         <section
           v-show="section === 'security'"
           id="settings-security"
@@ -750,54 +750,94 @@
                 <el-icon class="si-icon--me-2"><Lock /></el-icon>安全
               </h3>
               <p class="si-settings__card-desc">
-                控制台上报 Token 与控制台登录的开关状态（只读）。改配置请编辑
-                <code>application.yml</code> / 环境变量后重启 insight-server。
+                在这里打开并保存后立刻生效，写在数据目录里，重启还在。用 Docker 或直接运行 jar 都不用改配置文件。
+                还没在这里保存过时，沿用启动环境里已经配好的账号。保存之后以这里为准。
               </p>
             </div>
           </header>
 
           <div class="si-settings__security-grid">
-            <article class="si-settings__security-card" :class="security.ingestAuthEnabled ? 'is-on' : 'is-off'">
+            <article class="si-settings__security-card" :class="securityForm.ingestRequired ? 'is-on' : 'is-off'">
               <div class="si-settings__security-head">
-                <strong>上报 Token</strong>
-                <span class="si-settings__security-badge">{{ security.ingestAuthEnabled ? '已开启' : '未开启' }}</span>
+                <strong>上报口令</strong>
+                <el-switch v-model="securityForm.ingestRequired" :disabled="readOnly" />
               </div>
               <p class="si-settings__hint">
-                开启后，业务侧仍填原来的口令。监测中心可以只保存校验值，也可以继续写明文。两项都写时只认校验值。
-                本页不显示口令原文。
+                打开后，业务侧仍填你在这里输入的口令。监测中心只保存校验值，本页不再显示原文。留空表示不改。
               </p>
-              <p v-if="security.ingestAuthEnabled" class="si-settings__hint">
-                {{ security.ingestTokenHashed ? '当前按校验值核对。' : '当前按配置里的口令核对。' }}
-              </p>
+              <el-input
+                id="security-ingest-token"
+                v-model="securityForm.ingestToken"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                :disabled="readOnly"
+                :placeholder="security.ingestTokenConfigured ? '已配置，留空不改' : '填写上报口令'"
+              />
             </article>
-            <article class="si-settings__security-card" :class="security.uiAuthEnabled ? 'is-on' : 'is-off'">
+            <article class="si-settings__security-card" :class="securityForm.uiAuthEnabled ? 'is-on' : 'is-off'">
               <div class="si-settings__security-head">
                 <strong>控制台登录</strong>
-                <span class="si-settings__security-badge">{{ security.uiAuthEnabled ? '已开启' : '未开启' }}</span>
+                <el-switch v-model="securityForm.uiAuthEnabled" :disabled="readOnly" />
               </div>
               <p class="si-settings__hint">
-                开启后访问控制台 API 需登录。对应
-                <code>spring.insight.server.security.ui-auth-enabled</code>
-                与 <code>ui-password</code>（可选 <code>ui-username</code>）。
+                打开后，访问控制台需要登录。密码只存校验值。
+                <template v-if="security.uiAuthEnabled">
+                  当前会话：{{ security.authenticated ? (readOnly ? '只读账号' : '管理员') : '未登录或已过期' }}
+                </template>
               </p>
-              <p v-if="security.uiAuthEnabled" class="si-settings__hint">
-                当前会话：{{ security.authenticated ? (readOnly ? '只读账号' : '管理员') : '未登录或已过期' }}
-              </p>
+              <el-input
+                id="security-ui-username"
+                v-model="securityForm.uiUsername"
+                autocomplete="off"
+                :disabled="readOnly"
+                placeholder="管理员用户名"
+                class="si-settings__security-input"
+              />
+              <el-input
+                id="security-ui-password"
+                v-model="securityForm.uiPassword"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                :disabled="readOnly"
+                :placeholder="security.uiPasswordConfigured ? '已配置，留空不改' : '管理员密码'"
+              />
             </article>
-            <article class="si-settings__security-card" :class="security.viewerActive ? 'is-on' : 'is-off'">
+            <article class="si-settings__security-card" :class="securityForm.viewerEnabled ? 'is-on' : 'is-off'">
               <div class="si-settings__security-head">
                 <strong>只读账号</strong>
-                <span class="si-settings__security-badge">{{ security.viewerActive ? '已开启' : '未开启' }}</span>
+                <el-switch v-model="securityForm.viewerEnabled" :disabled="readOnly || !securityForm.uiAuthEnabled" />
               </div>
               <p class="si-settings__hint">
-                默认关，仍然只有管理员一个登录。打开后可以另配一个只能看的账号，不能改设置，也不能清库。对应
-                <code>viewer-enabled</code>、<code>viewer-username</code> 和 <code>viewer-password</code>。
-                先要打开控制台登录。把 <code>viewer-enabled</code> 设为 false 并重启，就回到单用户。
+                打开后另有一个只能看的账号，不能改设置，也不能清库。先要打开控制台登录。关掉开关并保存，就回到只有管理员。
               </p>
+              <el-input
+                id="security-viewer-username"
+                v-model="securityForm.viewerUsername"
+                autocomplete="off"
+                :disabled="readOnly || !securityForm.viewerEnabled"
+                placeholder="只读用户名"
+                class="si-settings__security-input"
+              />
+              <el-input
+                id="security-viewer-password"
+                v-model="securityForm.viewerPassword"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                :disabled="readOnly || !securityForm.viewerEnabled"
+                :placeholder="security.viewerPasswordConfigured ? '已配置，留空不改' : '只读密码'"
+              />
             </article>
           </div>
+          <div class="si-settings__actions">
+            <el-button type="primary" :loading="savingSecurity" :disabled="readOnly" @click="saveSecurity">
+              保存安全设置
+            </el-button>
+          </div>
           <p class="si-settings__footnote">
-            密钥不会在此页展示。改完配置请重启监测中心后再刷新本页。
+            口令和密码不会再显示。留空表示保持原样。
           </p>
         </section>
       </div>
@@ -861,7 +901,7 @@ const sections: { id: SettingsSection; label: string; icon: any; desc: string }[
   { id: 'preview', label: '预览脱敏', icon: View, desc: 'SQL、缓存键与消息目的地' },
   { id: 'slo', label: '服务 SLO', icon: Aim, desc: '可用性目标与错误预算' },
   { id: 'data', label: '存储', icon: Coin, desc: '占用、保留策略与清理' },
-  { id: 'security', label: '安全', icon: Lock, desc: '上报 Token 与控制台登录' }
+  { id: 'security', label: '安全', icon: Lock, desc: '上报口令与控制台登录' }
 ]
 
 const route = useRoute()
@@ -871,11 +911,25 @@ const section = ref<SettingsSection>('alert')
 const security = reactive({
   ingestAuthEnabled: false,
   ingestTokenHashed: false,
+  ingestTokenConfigured: false,
   uiAuthEnabled: false,
+  uiPasswordConfigured: false,
   authenticated: true,
   viewerActive: false,
+  viewerPasswordConfigured: false,
   role: ''
 })
+const securityForm = reactive({
+  ingestRequired: false,
+  ingestToken: '',
+  uiAuthEnabled: false,
+  uiUsername: 'admin',
+  uiPassword: '',
+  viewerEnabled: false,
+  viewerUsername: 'viewer',
+  viewerPassword: ''
+})
+const savingSecurity = ref(false)
 const readOnly = computed(() => security.role === 'viewer')
 
 /**
@@ -1452,24 +1506,62 @@ function editSlo(row: ServiceSlo) {
 }
 
 /**
- * 拉取上报 Token / 控制台登录开关状态（只读）。
+ * 拉取安全开关，并填回设置表单。口令框保持空白。
  */
 async function loadSecurityStatus() {
   try {
     const status = await fetchAuthStatus()
     security.ingestAuthEnabled = status.ingestAuthEnabled
     security.ingestTokenHashed = status.ingestTokenHashed
+    security.ingestTokenConfigured = status.ingestTokenConfigured
     security.uiAuthEnabled = status.uiAuthEnabled
+    security.uiPasswordConfigured = status.uiPasswordConfigured
     security.authenticated = status.authenticated
     security.viewerActive = status.viewerActive
+    security.viewerPasswordConfigured = status.viewerPasswordConfigured
     security.role = status.role
+    securityForm.ingestRequired = status.ingestAuthEnabled
+    securityForm.uiAuthEnabled = status.uiAuthEnabled
+    securityForm.uiUsername = status.uiUsername || 'admin'
+    securityForm.viewerEnabled = status.viewerEnabled
+    securityForm.viewerUsername = status.viewerUsername || 'viewer'
   } catch {
     security.ingestAuthEnabled = false
     security.ingestTokenHashed = false
+    security.ingestTokenConfigured = false
     security.uiAuthEnabled = false
+    security.uiPasswordConfigured = false
     security.authenticated = true
     security.viewerActive = false
+    security.viewerPasswordConfigured = false
     security.role = ''
+  }
+}
+
+async function saveSecurity() {
+  if (readOnly.value) return
+  savingSecurity.value = true
+  try {
+    await ApiService.saveSecurity({
+      ingestRequired: securityForm.ingestRequired,
+      ingestToken: securityForm.ingestToken,
+      uiAuthEnabled: securityForm.uiAuthEnabled,
+      uiUsername: securityForm.uiUsername,
+      uiPassword: securityForm.uiPassword,
+      viewerEnabled: securityForm.viewerEnabled && securityForm.uiAuthEnabled,
+      viewerUsername: securityForm.viewerUsername,
+      viewerPassword: securityForm.viewerPassword
+    })
+    securityForm.ingestToken = ''
+    securityForm.uiPassword = ''
+    securityForm.viewerPassword = ''
+    await loadSecurityStatus()
+    showMsg('已保存，立刻生效', true)
+  } catch (e: any) {
+    const text = e?.response?.data?.message || e?.message || '保存失败'
+    showMsg(String(text), false)
+  } finally {
+    savingSecurity.value = false
   }
 }
 
@@ -1952,12 +2044,12 @@ onUnmounted(() => {
   padding: 0.9rem 1rem;
   border: 1px solid var(--si-border, #dee2e6);
   border-radius: 0.6rem;
-  background: var(--si-surface, #fff);
+  background: var(--si-surface-1, #fff);
 }
 
 .si-settings__security-card.is-on {
-  border-color: rgba(16, 185, 129, 0.35);
-  background: rgba(16, 185, 129, 0.05);
+  border-color: rgba(16, 185, 129, 0.45);
+  background: color-mix(in srgb, #10b981 10%, var(--si-surface-1, #fff));
 }
 
 .si-settings__security-card.is-off {
@@ -1974,6 +2066,10 @@ onUnmounted(() => {
 
 .si-settings__security-head strong {
   font-size: 0.95rem;
+}
+
+.si-settings__security-input {
+  margin-bottom: 0.5rem;
 }
 
 .si-settings__security-badge {

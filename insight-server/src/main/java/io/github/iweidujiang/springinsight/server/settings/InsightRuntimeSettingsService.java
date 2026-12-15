@@ -163,6 +163,21 @@ public class InsightRuntimeSettingsService {
     }
 
     /**
+     * 只替换安全段并落盘。其它设置保持不变。
+     *
+     * @param security 已校验的安全设置；密钥必须已是校验值
+     */
+    public void updateSecurity(InsightRuntimeSettings.SecuritySettings security) {
+        if (security == null) {
+            throw new IllegalArgumentException("security 不能为空");
+        }
+        InsightRuntimeSettings merged = deepCopy(current.get());
+        merged.setSecurity(copySecurity(security));
+        store.save(merged);
+        current.set(merged);
+    }
+
+    /**
      * 当前仪表盘布局；未保存过时返回默认「全局概览」。
      *
      * @return 布局副本
@@ -900,6 +915,22 @@ public class InsightRuntimeSettingsService {
         return copy;
     }
 
+    private static InsightRuntimeSettings.SecuritySettings copySecurity(InsightRuntimeSettings.SecuritySettings source) {
+        InsightRuntimeSettings.SecuritySettings copy = new InsightRuntimeSettings.SecuritySettings();
+        if (source == null) {
+            return copy;
+        }
+        copy.setIngestRequired(source.isIngestRequired());
+        copy.setIngestTokenHash(source.getIngestTokenHash());
+        copy.setUiAuthEnabled(source.isUiAuthEnabled());
+        copy.setUiUsername(source.getUiUsername());
+        copy.setUiPasswordHash(source.getUiPasswordHash());
+        copy.setViewerEnabled(source.isViewerEnabled());
+        copy.setViewerUsername(source.getViewerUsername());
+        copy.setViewerPasswordHash(source.getViewerPasswordHash());
+        return copy;
+    }
+
     private static InsightRuntimeSettings.StorageTier copyStorageTier(InsightRuntimeSettings.StorageTier source) {
         InsightRuntimeSettings.StorageTier copy = new InsightRuntimeSettings.StorageTier();
         if (source == null) {
@@ -936,6 +967,9 @@ public class InsightRuntimeSettingsService {
             c.setStorageTier(copyStorageTier(s.getStorageTier()));
         }
         c.setMinuteRollupEnabled(s.getMinuteRollupEnabled());
+        if (s.getSecurity() != null) {
+            c.setSecurity(copySecurity(s.getSecurity()));
+        }
         if (s.getSlos() != null) {
             List<ServiceSlo> slos = new ArrayList<>();
             for (ServiceSlo slo : s.getSlos()) {

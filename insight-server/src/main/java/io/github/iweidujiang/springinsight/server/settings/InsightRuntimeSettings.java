@@ -48,6 +48,10 @@ public class InsightRuntimeSettings {
      * 控制台是否打开分钟汇总。缺省为 null，表示沿用启动配置。
      */
     private Boolean minuteRollupEnabled;
+    /**
+     * 控制台保存的安全设置。缺省为 null，表示沿用启动环境；保存后以这里为准。
+     */
+    private SecuritySettings security;
 
     /**
      * 控制台套用的容量档位（重启后仍生效，直到再改）。
@@ -78,6 +82,30 @@ public class InsightRuntimeSettings {
         private boolean maskRedisKeys = true;
         /** 消息目的地只留第一段 */
         private boolean maskMessagingDestinations = false;
+    }
+
+    /**
+     * 在控制台保存的上报口令与登录。密钥只存校验值，不写原文。
+     *
+     * @author 苏渡苇
+     * @since 2026-12-15
+     */
+    @Data
+    public static class SecuritySettings {
+        /** 是否核对上报口令 */
+        private boolean ingestRequired;
+        /** 上报口令的 SHA-256，小写十六进制 */
+        private String ingestTokenHash = "";
+        /** 是否要求控制台登录 */
+        private boolean uiAuthEnabled;
+        private String uiUsername = "admin";
+        /** 管理员密码的 SHA-256 */
+        private String uiPasswordHash = "";
+        /** 是否另开只读账号 */
+        private boolean viewerEnabled;
+        private String viewerUsername = "viewer";
+        /** 只读密码的 SHA-256 */
+        private String viewerPasswordHash = "";
     }
 
     /**

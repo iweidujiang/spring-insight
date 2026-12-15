@@ -6,6 +6,8 @@ import io.github.iweidujiang.springinsight.server.alert.InsightAlertChannelSende
 import io.github.iweidujiang.springinsight.server.alert.InsightAlertEvaluator;
 import io.github.iweidujiang.springinsight.server.alert.InsightAlertScheduler;
 import io.github.iweidujiang.springinsight.server.alert.InsightAlertWebhookSender;
+import io.github.iweidujiang.springinsight.server.security.ConsoleSecuritySaveRequest;
+import io.github.iweidujiang.springinsight.server.security.ConsoleSecurityService;
 import io.github.iweidujiang.springinsight.server.config.InsightServerAlertProperties;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +43,7 @@ public class InsightSettingsController {
     private final InsightRuntimeSettingsService settingsService;
     private final InsightAlertWebhookSender webhookSender;
     private final List<InsightAlertChannelSender> channelSenders;
+    private final ConsoleSecurityService consoleSecurityService;
 
     /**
      * @return 脱敏后的当前设置
@@ -65,6 +68,24 @@ public class InsightSettingsController {
         } catch (Exception e) {
             log.warn("[设置] 保存失败: {}", e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("message", "保存失败: " + e.getMessage()));
+        }
+    }
+
+    /**
+     * 保存上报口令与控制台登录。留空的口令表示不改。立刻生效，并写入数据目录。
+     *
+     * @param body 设置页提交的内容
+     * @return 不含密钥的状态
+     */
+    @PutMapping("/security")
+    public ResponseEntity<?> saveSecurity(@RequestBody ConsoleSecuritySaveRequest body) {
+        try {
+            return ResponseEntity.ok(consoleSecurityService.save(body));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (Exception e) {
+            log.warn("[设置] 保存安全设置失败");
+            return ResponseEntity.internalServerError().body(Map.of("message", "保存失败"));
         }
     }
 
