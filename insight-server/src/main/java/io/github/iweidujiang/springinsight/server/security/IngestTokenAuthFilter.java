@@ -48,7 +48,7 @@ public class IngestTokenAuthFilter extends OncePerRequestFilter {
             return;
         }
         String provided = InsightTokenSupport.extractBearerOrInsightToken(request);
-        if (!InsightTokenSupport.equalsConstantTime(securityProperties.normalizedIngestToken(), provided)) {
+        if (!IngestTokenVerifier.matches(securityProperties, provided)) {
             writeUnauthorized(response, "invalid or missing ingest token");
             return;
         }

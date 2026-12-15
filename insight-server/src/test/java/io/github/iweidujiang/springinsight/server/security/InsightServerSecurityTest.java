@@ -2,6 +2,7 @@ package io.github.iweidujiang.springinsight.server.security;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +36,58 @@ class InsightServerSecurityTest {
         assertFalse(p.isIngestAuthActive());
         p.setIngestToken("secret");
         assertTrue(p.isIngestAuthActive());
+        assertFalse(p.isIngestTokenHashConfigured());
+        assertTrue(IngestTokenVerifier.matches(p, "secret"));
+        assertFalse(IngestTokenVerifier.matches(p, "other"));
+    }
+
+    /**
+     * 只保存校验值时，原来的口令仍能通过，配错被拒绝。明文那一项不再参与比对。
+     */
+    @Test
+    void ingestHashAcceptsOriginalTokenAndIgnoresLeftoverPlaintext() {
+        io.github.iweidujiang.springinsight.server.config.InsightServerSecurityProperties p =
+                new io.github.iweidujiang.springinsight.server.config.InsightServerSecurityProperties();
+        p.setIngestTokenRequired(true);
+        p.setIngestTokenHash("sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD");
+        assertTrue(p.isIngestAuthActive());
+        p.setIngestToken("leftover");
+        assertTrue(p.isIngestTokenHashConfigured());
+        assertTrue(IngestTokenVerifier.matches(p, "abc"));
+        assertFalse(IngestTokenVerifier.matches(p, "leftover"));
+        assertFalse(IngestTokenVerifier.matches(p, "wrong"));
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                IngestTokenVerifier.sha256Hex("abc"));
+    }
+
+    /**
+     * 拒绝时响应里不带回口令原文。
+     */
+    @Test
+    void filterRejectsWrongTokenWithoutEchoingIt() throws Exception {
+        io.github.iweidujiang.springinsight.server.config.InsightServerSecurityProperties p =
+                new io.github.iweidujiang.springinsight.server.config.InsightServerSecurityProperties();
+        p.setIngestTokenRequired(true);
+        p.setIngestTokenHash("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        IngestTokenAuthFilter filter = new IngestTokenAuthFilter(p);
+        org.springframework.mock.web.MockHttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/v1/spans");
+        request.addHeader("X-Insight-Token", "wrong-secret");
+        org.springframework.mock.web.MockHttpServletResponse response =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        java.util.concurrent.atomic.AtomicBoolean passed = new java.util.concurrent.atomic.AtomicBoolean();
+        filter.doFilter(request, response, (req, res) -> passed.set(true));
+        assertFalse(passed.get());
+        assertEquals(401, response.getStatus());
+        assertFalse(response.getContentAsString().contains("wrong-secret"));
+
+        org.springframework.mock.web.MockHttpServletRequest ok =
+                new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/v1/spans");
+        ok.addHeader("X-Insight-Token", "abc");
+        org.springframework.mock.web.MockHttpServletResponse okResponse =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        filter.doFilter(ok, okResponse, (req, res) -> passed.set(true));
+        assertTrue(passed.get());
     }
 
     /**

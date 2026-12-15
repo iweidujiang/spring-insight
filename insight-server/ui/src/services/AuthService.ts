@@ -81,6 +81,7 @@ export function setUiUsername(username: string) {
 export async function fetchAuthStatus(): Promise<{
   uiAuthEnabled: boolean
   ingestAuthEnabled: boolean
+  ingestTokenHashed: boolean
   authenticated: boolean
   viewerEnabled: boolean
   viewerActive: boolean
@@ -96,6 +97,7 @@ export async function fetchAuthStatus(): Promise<{
   return {
     uiAuthEnabled,
     ingestAuthEnabled: !!data.ingestAuthEnabled,
+    ingestTokenHashed: !!data.ingestTokenHashed,
     viewerEnabled: !!data.viewerEnabled,
     viewerActive: !!data.viewerActive,
     role,

@@ -763,9 +763,11 @@
                 <span class="si-settings__security-badge">{{ security.ingestAuthEnabled ? '已开启' : '未开启' }}</span>
               </div>
               <p class="si-settings__hint">
-                开启后 Agent 须配置同名 Token，否则上报会被拒绝。对应
-                <code>spring.insight.server.security.ingest-token-required</code>
-                与 <code>ingest-token</code>。
+                开启后，业务侧仍填原来的口令。监测中心可以只保存校验值，也可以继续写明文。两项都写时只认校验值。
+                本页不显示口令原文。
+              </p>
+              <p v-if="security.ingestAuthEnabled" class="si-settings__hint">
+                {{ security.ingestTokenHashed ? '当前按校验值核对。' : '当前按配置里的口令核对。' }}
               </p>
             </article>
             <article class="si-settings__security-card" :class="security.uiAuthEnabled ? 'is-on' : 'is-off'">
@@ -868,6 +870,7 @@ const section = ref<SettingsSection>('alert')
 
 const security = reactive({
   ingestAuthEnabled: false,
+  ingestTokenHashed: false,
   uiAuthEnabled: false,
   authenticated: true,
   viewerActive: false,
@@ -1455,12 +1458,14 @@ async function loadSecurityStatus() {
   try {
     const status = await fetchAuthStatus()
     security.ingestAuthEnabled = status.ingestAuthEnabled
+    security.ingestTokenHashed = status.ingestTokenHashed
     security.uiAuthEnabled = status.uiAuthEnabled
     security.authenticated = status.authenticated
     security.viewerActive = status.viewerActive
     security.role = status.role
   } catch {
     security.ingestAuthEnabled = false
+    security.ingestTokenHashed = false
     security.uiAuthEnabled = false
     security.authenticated = true
     security.viewerActive = false

@@ -54,6 +54,7 @@ public class AuthController {
         boolean uiAuthEnabled = securityProperties.isUiAuthEnabled();
         body.put("uiAuthEnabled", uiAuthEnabled);
         body.put("ingestAuthEnabled", securityProperties.isIngestAuthActive());
+        body.put("ingestTokenHashed", securityProperties.isIngestTokenHashConfigured());
         body.put("viewerEnabled", securityProperties.isViewerEnabled());
         body.put("viewerActive", securityProperties.isViewerLoginActive());
         if (!uiAuthEnabled) {
