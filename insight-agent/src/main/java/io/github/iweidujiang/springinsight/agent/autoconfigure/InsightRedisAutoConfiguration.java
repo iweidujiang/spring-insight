@@ -39,7 +39,7 @@ public class InsightRedisAutoConfiguration {
             return new BeanPostProcessor() {
             };
         }
-        log.info("[Redis] 已启用 RedisConnectionFactory / JedisPool 包装（慢阈值={}ms；错误始终上报）",
+        log.info("[Redis] 已启用 RedisConnectionFactory / JedisPool 包装（含响应式命令；慢阈值={}ms；错误始终上报）",
                 properties.getRedisSlowThresholdMs());
         return new InsightRedisFactoryPostProcessor(listener, properties);
     }

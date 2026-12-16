@@ -84,7 +84,7 @@
     {
       "name": "spring.insight.redis-tracing-enabled",
       "type": "java.lang.Boolean",
-      "description": "是否启用 Redis CLIENT Span（包装 RedisConnectionFactory）。默认 false。错误始终上报；成功仅当耗时 ≥ redis-slow-threshold-ms。覆盖 RedisTemplate 等同步用法；不含 Reactive。",
+      "description": "是否启用 Redis CLIENT Span（包装 RedisConnectionFactory）。默认 false。错误始终上报；成功仅当耗时 ≥ redis-slow-threshold-ms。同步命令与响应式命令共用本开关。",
       "defaultValue": false,
       "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
     },

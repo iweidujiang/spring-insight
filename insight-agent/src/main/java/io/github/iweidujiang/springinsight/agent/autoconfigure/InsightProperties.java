@@ -158,7 +158,7 @@ public class InsightProperties {
      * 是否启用 Redis 出站 CLIENT Span（包装 {@code RedisConnectionFactory}；默认关）。
      * <p>
      * 错误始终上报；成功仅当耗时 ≥ {@link #redisSlowThresholdMs}（阈值为 0 时成功也全报）。
-     * 覆盖 {@code RedisTemplate} / {@code StringRedisTemplate} 等走连接工厂的同步调用；不含 Reactive。
+     * 覆盖走连接工厂的同步调用，以及响应式命令；二者共用本开关。
      * </p>
      */
     private boolean redisTracingEnabled = false;

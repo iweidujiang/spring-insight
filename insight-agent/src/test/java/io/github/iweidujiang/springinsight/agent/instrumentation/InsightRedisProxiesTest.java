@@ -1,6 +1,7 @@
 package io.github.iweidujiang.springinsight.agent.instrumentation;
 
 import io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties;
+import io.github.iweidujiang.springinsight.agent.context.ReactiveTraceHolder;
 import io.github.iweidujiang.springinsight.agent.context.TraceContext;
 import io.github.iweidujiang.springinsight.agent.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
@@ -13,28 +14,36 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.connection.ReactiveRedisConnection;
 import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
+import org.springframework.data.redis.connection.ReactiveStringCommands;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import reactor.core.publisher.Mono;
+import reactor.util.context.Context;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * RedisConnectionFactory / JedisPool 代理：同步命令上报；Reactive 透传；Lettuce 异步 CompletionStage 延后结束。
+ * RedisConnectionFactory / JedisPool 代理：同步命令上报；响应式命令在订阅后上报；Lettuce 异步 CompletionStage 延后结束。
  *
  * @since 2026-10-12
  * @author 公众号：苏渡苇 GitHub：https://github.com/iweidujiang
@@ -97,10 +106,10 @@ class InsightRedisProxiesTest {
     }
 
     /**
-     * Lettuce 同步路径：工厂同时实现 Reactive 接口时，同步 get 仍上报；Reactive 连接原样透传。
+     * Lettuce 同步路径：工厂同时实现 Reactive 接口时，同步 get 仍上报；未订阅的响应式连接不上报。
      */
     @Test
-    void lettuceSyncApi_reportsClientSpan_andReactivePassthrough() {
+    void lettuceSyncApi_reportsClientSpan_andWrapsReactiveConnection() {
         LettuceLikeFactory rawFactory = mock(LettuceLikeFactory.class);
         RedisConnection rawConn = mock(RedisConnection.class);
         ReactiveRedisConnection reactiveConn = mock(ReactiveRedisConnection.class);
@@ -113,8 +122,10 @@ class InsightRedisProxiesTest {
         assertInstanceOf(RedisConnectionFactory.class, wrappedFactory);
         assertInstanceOf(ReactiveRedisConnectionFactory.class, wrappedFactory);
 
-        assertSame(reactiveConn,
-                ((ReactiveRedisConnectionFactory) wrappedFactory).getReactiveConnection());
+        ReactiveRedisConnection wrappedReactive =
+                ((ReactiveRedisConnectionFactory) wrappedFactory).getReactiveConnection();
+        assertNotSame(reactiveConn, wrappedReactive);
+        assertTrue(InsightRedisProxies.isInsightWrapped(wrappedReactive));
 
         RedisConnection wrapped = ((RedisConnectionFactory) wrappedFactory).getConnection();
         assertEquals("ok", new String(wrapped.get("cache:1".getBytes())));
@@ -166,6 +177,127 @@ class InsightRedisProxiesTest {
     }
 
     /**
+     * Spring Data 响应式 get：订阅后记 REDIS GET 和 key，不记返回值；线程切走后仍接当前链路。
+     */
+    @Test
+    void reactiveGet_reportsCommandAndKeyWithoutValue() {
+        ReactiveRedisConnection raw = mock(ReactiveRedisConnection.class);
+        ReactiveStringCommands strings = mock(ReactiveStringCommands.class);
+        when(raw.stringCommands()).thenReturn(strings);
+        ByteBuffer key = ByteBuffer.wrap("order:1".getBytes(StandardCharsets.UTF_8));
+        int remaining = key.remaining();
+        when(strings.get(org.mockito.ArgumentMatchers.any(ByteBuffer.class))).thenReturn(Mono.just(ByteBuffer.wrap("secret-value".getBytes(StandardCharsets.UTF_8))));
+
+        LettuceLikeFactory rawFactory = mock(LettuceLikeFactory.class);
+        when(rawFactory.getReactiveConnection()).thenReturn(raw);
+        TraceSpan parent = TraceContext.startSpan("HTTP GET /cache");
+        Object wrappedFactory = InsightRedisProxies.wrapFactory(rawFactory, listener, properties);
+        ReactiveRedisConnection wrapped =
+                ((ReactiveRedisConnectionFactory) wrappedFactory).getReactiveConnection();
+
+        Mono<ByteBuffer> pending = wrapped.stringCommands().get(key);
+        verify(listener, never()).reportSpan(any());
+        assertEquals(remaining, key.remaining());
+
+        Context ctx = ReactiveTraceHolder.write(Context.empty(), parent);
+        TraceContext.clear();
+        pending.contextWrite(ctx).subscribe();
+
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        TraceSpan span = captor.getValue();
+        assertEquals("REDIS GET", span.getOperationName());
+        assertEquals("GET", span.getTags().get("redis.command"));
+        assertEquals("order:1", span.getTags().get("redis.key"));
+        assertEquals(parent.getTraceId(), span.getTraceId());
+        assertEquals("REDIS", span.getComponent());
+        assertFalse(spanText(span).contains("secret-value"));
+        assertEquals(0, TraceContext.getStackDepth());
+    }
+
+    /**
+     * 响应式命令出错总会留下；快成功在慢阈值之上才上报。
+     */
+    @Test
+    void reactiveGet_errorAlwaysReported_fastSuccessSkipped() {
+        ReactiveRedisConnection raw = mock(ReactiveRedisConnection.class);
+        ReactiveStringCommands strings = mock(ReactiveStringCommands.class);
+        when(raw.stringCommands()).thenReturn(strings);
+        when(strings.get(org.mockito.ArgumentMatchers.any(ByteBuffer.class))).thenReturn(Mono.error(new RuntimeException("boom")));
+        ByteBuffer key = ByteBuffer.wrap("order:err".getBytes(StandardCharsets.UTF_8));
+
+        LettuceLikeFactory rawFactory = mock(LettuceLikeFactory.class);
+        when(rawFactory.getReactiveConnection()).thenReturn(raw);
+        properties.setRedisSlowThresholdMs(500L);
+        TraceContext.startSpan("HTTP GET /cache");
+        ReactiveRedisConnection wrapped = ((ReactiveRedisConnectionFactory) InsightRedisProxies
+                .wrapFactory(rawFactory, listener, properties)).getReactiveConnection();
+        try {
+            wrapped.stringCommands().get(key).block();
+        } catch (RuntimeException expected) {
+            assertEquals("boom", expected.getMessage());
+        }
+
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        assertEquals("REDIS_ERROR", captor.getValue().getErrorCode());
+        assertEquals("order:err", captor.getValue().getTags().get("redis.key"));
+
+        when(strings.get(org.mockito.ArgumentMatchers.any(ByteBuffer.class))).thenReturn(Mono.just(ByteBuffer.wrap("ok".getBytes(StandardCharsets.UTF_8))));
+        wrapped.stringCommands().get(key).block();
+        verify(listener, org.mockito.Mockito.times(1)).reportSpan(any());
+    }
+
+    /**
+     * Lettuce 原生 reactive()：订阅完成后才上报，返回值不进 Span。
+     */
+    @Test
+    void lettuceReactiveApi_reportsOnSubscribe() throws Exception {
+        LettuceNative nativeConn = mock(LettuceNative.class);
+        LettuceReactiveCommands reactive = mock(LettuceReactiveCommands.class);
+        when(nativeConn.reactive()).thenReturn(reactive);
+        when(reactive.get("rk")).thenReturn(Mono.just("secret-value"));
+        RedisConnection rawConn = mock(RedisConnection.class);
+        when(rawConn.getNativeConnection()).thenReturn(nativeConn);
+
+        TraceContext.startSpan("HTTP GET /reactive");
+        RedisConnection wrapped = InsightRedisProxies.wrapConnection(rawConn, listener, properties, "redis");
+        Object wrappedNative = wrapped.getNativeConnection();
+        Object wrappedReactive = wrappedNative.getClass().getMethod("reactive").invoke(wrappedNative);
+        Method getMethod = wrappedReactive.getClass().getMethod("get", String.class);
+        Mono<?> mono = (Mono<?>) getMethod.invoke(wrappedReactive, "rk");
+        verify(listener, never()).reportSpan(any());
+        mono.subscribe();
+
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        TraceSpan span = captor.getValue();
+        assertEquals("REDIS GET", span.getOperationName());
+        assertEquals("rk", span.getTags().get("redis.key"));
+        assertFalse(spanText(span).contains("secret-value"));
+    }
+
+    /**
+     * 把命令、标签和错误信息拼起来，确认返回值没有被记进去。
+     *
+     * @param span 已上报的 Span
+     * @return 可搜索的文本
+     */
+    private static String spanText(TraceSpan span) {
+        StringBuilder text = new StringBuilder();
+        if (span.getOperationName() != null) {
+            text.append(span.getOperationName());
+        }
+        if (span.getErrorMessage() != null) {
+            text.append(span.getErrorMessage());
+        }
+        if (span.getTags() != null) {
+            text.append(span.getTags());
+        }
+        return text.toString();
+    }
+
+    /**
      * Jedis 连接池：getResource 返回包装连接；基本 get 上报；close 归还后代理标记关闭。
      */
     @Test
@@ -206,10 +338,17 @@ class InsightRedisProxiesTest {
     /** 模拟 Lettuce StatefulRedisConnection。 */
     interface LettuceNative {
         LettuceAsyncCommands async();
+
+        LettuceReactiveCommands reactive();
     }
 
     /** 模拟 Lettuce RedisAsyncCommands（返回 CompletionStage）。 */
     interface LettuceAsyncCommands {
         CompletionStage<String> get(String key);
+    }
+
+    /** 模拟 Lettuce RedisReactiveCommands（返回 Mono）。 */
+    interface LettuceReactiveCommands {
+        Mono<String> get(String key);
     }
 }
