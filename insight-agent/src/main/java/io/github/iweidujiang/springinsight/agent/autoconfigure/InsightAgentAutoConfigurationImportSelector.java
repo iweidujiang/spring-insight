@@ -100,6 +100,9 @@ public class InsightAgentAutoConfigurationImportSelector
         if (ClassUtils.isPresent("com.mongodb.client.MongoClient", cl)) {
             imports.add(InsightMongoAutoConfiguration.class.getName());
         }
+        if (ClassUtils.isPresent("com.mongodb.reactivestreams.client.MongoClient", cl)) {
+            imports.add(InsightMongoReactiveAutoConfiguration.class.getName());
+        }
         if (ClassUtils.isPresent("org.springframework.amqp.rabbit.core.RabbitTemplate", cl)) {
             imports.add(InsightRabbitAutoConfiguration.class.getName());
         }

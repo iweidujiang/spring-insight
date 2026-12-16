@@ -93,6 +93,14 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Mongo 响应式驱动：provided+optional，仅宿主引入 mongodb-driver-reactivestreams 时启用包装 -->
+        <dependency>
+            <groupId>org.mongodb</groupId>
+            <artifactId>mongodb-driver-reactivestreams</artifactId>
+            <scope>provided</scope>
+            <optional>true</optional>
+        </dependency>
+
         <!-- RabbitMQ：provided+optional，仅宿主引入 spring-rabbit / starter-amqp 时启用生产端包装 -->
         <dependency>
             <groupId>org.springframework.amqp</groupId>

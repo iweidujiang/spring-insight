@@ -69,6 +69,33 @@ public final class InsightMongoSupport {
         }
 
         TraceSpan parent = parentOpt.get();
+        TraceSpan span = openClientSpan(parent, operation, database, collection, remote);
+        long start = System.currentTimeMillis();
+        try {
+            T result = action.call();
+            finishClientSpan(span, props, listener, start, null);
+            return result;
+        } catch (Exception e) {
+            finishClientSpan(span, props, listener, start, e);
+            throw e;
+        }
+    }
+
+    /**
+     * 在已有父 Span 上打开一条 Mongo 子 Span，不压入调用栈。响应式在订阅时调用。
+     *
+     * @param parent     父 Span
+     * @param operation  动作
+     * @param database   库名，可空
+     * @param collection 集合名，可空
+     * @param remote     远端
+     * @return 尚未结束的子 Span
+     */
+    public static TraceSpan openClientSpan(TraceSpan parent,
+                                           String operation,
+                                           String database,
+                                           String collection,
+                                           String remote) {
         String actionName = StringUtils.hasText(operation) ? operation : "unknown";
         TraceSpan span = new TraceSpan(parent.getTraceId(), parent.getSpanId());
         span.setSampled(parent.isSampled());
@@ -78,8 +105,7 @@ public final class InsightMongoSupport {
         span.setOperationName(collectionName.isEmpty()
                 ? "MONGODB " + actionName
                 : "MONGODB " + actionName + " " + collectionName);
-        String remoteName = StringUtils.hasText(remote) ? remote : "mongodb";
-        span.setRemoteService(remoteName);
+        span.setRemoteService(StringUtils.hasText(remote) ? remote : "mongodb");
         span.addTag("db.system", "mongodb");
         span.addTag("db.operation", actionName);
         if (StringUtils.hasText(database)) {
@@ -88,37 +114,26 @@ public final class InsightMongoSupport {
         if (!collectionName.isEmpty()) {
             span.addTag("db.collection", collectionName);
         }
-
-        long start = System.currentTimeMillis();
-        try {
-            T result = action.call();
-            finish(span, props, listener, start, null);
-            return result;
-        } catch (Exception e) {
-            finish(span, props, listener, start, e);
-            throw e;
-        }
+        return span;
     }
 
     /**
-     * 主机是否本机。本机地址在链路上记成 mongodb，避免把 127.0.0.1 当成依赖名。
+     * 结束并按慢阈值上报。出错始终上报。
      *
-     * @param host 主机名
-     * @return 本机时为 true
+     * @param span     子 Span
+     * @param props    配置
+     * @param listener 上报
+     * @param startMs  开始时间
+     * @param error    失败原因；成功为 null
      */
-    public static boolean isLoopback(String host) {
-        if (!StringUtils.hasText(host)) {
-            return false;
+    public static void finishClientSpan(TraceSpan span,
+                                        InsightProperties props,
+                                        SpanReportingListener listener,
+                                        long startMs,
+                                        Throwable error) {
+        if (span == null || span.isFinished()) {
+            return;
         }
-        String h = host.toLowerCase(Locale.ROOT);
-        return "127.0.0.1".equals(h) || "localhost".equals(h) || "::1".equals(h) || "0:0:0:0:0:0:0:1".equals(h);
-    }
-
-    private static void finish(TraceSpan span,
-                               InsightProperties props,
-                               SpanReportingListener listener,
-                               long startMs,
-                               Throwable error) {
         long duration = Math.max(0L, System.currentTimeMillis() - startMs);
         if (error != null) {
             span.finish("MONGODB_ERROR", error.getMessage());
@@ -133,6 +148,20 @@ public final class InsightMongoSupport {
         }
         span.finish();
         report(listener, span);
+    }
+
+    /**
+     * 主机是否本机。本机地址在链路上记成 mongodb，避免把 127.0.0.1 当成依赖名。
+     *
+     * @param host 主机名
+     * @return 本机时为 true
+     */
+    public static boolean isLoopback(String host) {
+        if (!StringUtils.hasText(host)) {
+            return false;
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        return "127.0.0.1".equals(h) || "localhost".equals(h) || "::1".equals(h) || "0:0:0:0:0:0:0:1".equals(h);
     }
 
     private static void report(SpanReportingListener listener, TraceSpan span) {

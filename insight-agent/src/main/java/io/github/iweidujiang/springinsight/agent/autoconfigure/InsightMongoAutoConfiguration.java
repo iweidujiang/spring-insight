@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Configuration;
  * Mongo 同步追踪：包装 Spring 容器中的 {@link MongoClient}（默认关闭）。
  * <p>
  * 开启条件：{@code spring.insight.mongo-tracing-enabled=true}，且 classpath 有同步驱动。
- * 响应式客户端不在这里包装。
+ * 响应式客户端由单独的配置包装，共用这个开关。
  * </p>
  *
  * @author 苏渡苇

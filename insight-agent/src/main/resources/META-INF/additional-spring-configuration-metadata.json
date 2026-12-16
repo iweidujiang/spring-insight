@@ -98,7 +98,7 @@
     {
       "name": "spring.insight.mongo-tracing-enabled",
       "type": "java.lang.Boolean",
-      "description": "是否启用 Mongo 同步访问追踪（包装容器中的 MongoClient）。默认 false。没有同步驱动时不会装配。错误始终上报；成功仅当耗时 ≥ mongo-slow-threshold-ms。只记录集合和动作，不记录文档或查询条件原文。响应式客户端不在此开关内。",
+      "description": "是否启用 MongoDB 文档库追踪（同步与响应式共用，默认 false）。没有对应驱动时不会装配。错误始终上报；成功仅当耗时 ≥ mongo-slow-threshold-ms。只记录集合和动作，不记录文档或查询条件原文。响应式访问接在当前链路上。",
       "defaultValue": false,
       "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
     },

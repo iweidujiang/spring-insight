@@ -172,9 +172,9 @@ public class InsightProperties {
     /**
      * 是否启用 Mongo 同步访问的 CLIENT Span（包装容器中的 {@code MongoClient}；默认关）。
      * <p>
-     * 有同步驱动类才装配。错误始终上报；成功仅当耗时 ≥ {@link #mongoSlowThresholdMs}
+     * 有对应驱动类才装配。错误始终上报；成功仅当耗时 ≥ {@link #mongoSlowThresholdMs}
      * （阈值为 0 时成功也全报）。只记录集合和动作，不记录文档或查询条件原文。
-     * 响应式客户端不在这里包装。
+     * 同步与响应式共用本开关；没有响应式驱动时不装配响应式包装。
      * </p>
      */
     private boolean mongoTracingEnabled = false;
