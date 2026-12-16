@@ -96,6 +96,20 @@
       "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
     },
     {
+      "name": "spring.insight.mongo-tracing-enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否启用 Mongo 同步访问追踪（包装容器中的 MongoClient）。默认 false。没有同步驱动时不会装配。错误始终上报；成功仅当耗时 ≥ mongo-slow-threshold-ms。只记录集合和动作，不记录文档或查询条件原文。响应式客户端不在此开关内。",
+      "defaultValue": false,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
+    },
+    {
+      "name": "spring.insight.mongo-slow-threshold-ms",
+      "type": "java.lang.Long",
+      "description": "Mongo 慢查询阈值（毫秒）。成功且低于阈值不上报；≤0 表示成功也全报。默认 500。错误不受此限制。",
+      "defaultValue": 500,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.autoconfigure.InsightProperties"
+    },
+    {
       "name": "spring.insight.rabbit-tracing-enabled",
       "type": "java.lang.Boolean",
       "description": "是否启用 RabbitMQ 生产/消费追踪。默认 false。生产端包装 RabbitTemplate；消费端挂接 @RabbitListener 容器工厂。生产错误始终上报，成功受 rabbit-slow-threshold-ms 约束；消费为入口语义始终尝试上报。开启 http-trace-propagation-enabled 时生产写消息头 traceparent、消费读取以延续同一 Trace。",

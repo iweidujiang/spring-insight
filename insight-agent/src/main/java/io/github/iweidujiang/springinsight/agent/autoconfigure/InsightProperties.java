@@ -170,6 +170,22 @@ public class InsightProperties {
     private long redisSlowThresholdMs = 500L;
 
     /**
+     * 是否启用 Mongo 同步访问的 CLIENT Span（包装容器中的 {@code MongoClient}；默认关）。
+     * <p>
+     * 有同步驱动类才装配。错误始终上报；成功仅当耗时 ≥ {@link #mongoSlowThresholdMs}
+     * （阈值为 0 时成功也全报）。只记录集合和动作，不记录文档或查询条件原文。
+     * 响应式客户端不在这里包装。
+     * </p>
+     */
+    private boolean mongoTracingEnabled = false;
+
+    /**
+     * Mongo 慢查询阈值（毫秒）。成功且耗时低于阈值时不上报；{@code <=0} 表示成功也上报。
+     * <p>默认 500；错误不受此限制。</p>
+     */
+    private long mongoSlowThresholdMs = 500L;
+
+    /**
      * 是否启用 RabbitMQ 生产 / 消费追踪（默认关）。
      * <p>
      * 生产：包装 {@code RabbitTemplate} 打 CLIENT Span；错误始终上报；成功仅当耗时 ≥

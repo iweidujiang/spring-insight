@@ -107,6 +107,9 @@ public class InsightAutoConfigurationImportSelector implements DeferredImportSel
         if (ClassUtils.isPresent("org.springframework.data.redis.connection.RedisConnectionFactory", cl)) {
             imports.add(InsightRedisAutoConfiguration.class.getName());
         }
+        if (ClassUtils.isPresent("com.mongodb.client.MongoClient", cl)) {
+            imports.add(InsightMongoAutoConfiguration.class.getName());
+        }
         if (ClassUtils.isPresent("org.springframework.amqp.rabbit.core.RabbitTemplate", cl)) {
             imports.add(InsightRabbitAutoConfiguration.class.getName());
         }
