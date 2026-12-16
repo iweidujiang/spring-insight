@@ -334,13 +334,15 @@ public class InsightAiExplainService {
                 bounds.afterFrom(), bounds.afterTo());
         List<Map<String, Object>> changes = InsightAiChangeAttribution.diffChanges(beforeWin, afterWin);
         String factSummary = InsightAiChangeAttribution.factSummary(changes, hb, ha);
+        boolean aggregated = Boolean.TRUE.equals(beforeWin.get("aggregated"))
+                || Boolean.TRUE.equals(afterWin.get("aggregated"));
 
         InsightServerAiProperties properties = settingsService.effectiveAi();
         Map<String, Object> gate = changeAttributionGateOrNull(properties, changes, factSummary, hb, ha);
         if (gate != null) {
             auditLog.record("change-attribution", subject, true, properties.getModel(),
                     String.valueOf(gate.getOrDefault("summary", "")));
-            return gate;
+            return withAggregated(gate, aggregated);
         }
 
         if (changes.isEmpty()) {
@@ -351,7 +353,7 @@ public class InsightAiExplainService {
                     List.of("可扩大 hoursBefore / hoursAfter，或确认近期确有流量与发布"),
                     hb, ha);
             auditLog.record("change-attribution", subject, false, properties.getModel(), factSummary);
-            return empty;
+            return withAggregated(empty, aggregated);
         }
 
         Map<String, Object> payload = InsightAiChangeAttribution.buildPayload(
@@ -376,7 +378,7 @@ public class InsightAiExplainService {
                         properties.getModel(), properties.getProvider(),
                         msg, changes, List.of(), List.of(), hb, ha);
                 auditLog.record("change-attribution", subject, true, properties.getModel(), msg);
-                return degraded;
+                return withAggregated(degraded, aggregated);
             }
             @SuppressWarnings("unchecked")
             List<String> causes = (List<String>) parsed.getOrDefault("possibleCauses", List.of());
@@ -388,7 +390,7 @@ public class InsightAiExplainService {
                     properties.getModel(), properties.getProvider(),
                     summary, changes, causes, suggestions, hb, ha);
             auditLog.record("change-attribution", subject, false, properties.getModel(), summary);
-            return ok;
+            return withAggregated(ok, aggregated);
         } catch (HttpTimeoutException e) {
             log.warn("[AI] 变更归因超时: {} error={}", subject, e.getMessage());
             Map<String, Object> degraded = InsightAiExplainSchema.buildChangeAttributionResponse(
@@ -397,7 +399,7 @@ public class InsightAiExplainService {
                     factSummary, changes, List.of(), List.of(), hb, ha);
             auditLog.record("change-attribution", subject, true, properties.getModel(),
                     String.valueOf(degraded.getOrDefault("summary", "")));
-            return degraded;
+            return withAggregated(degraded, aggregated);
         } catch (Exception e) {
             log.warn("[AI] 变更归因失败: {} error={}", subject, e.getMessage());
             String reason = "模型调用失败：" + safeMsg(e);
@@ -408,7 +410,7 @@ public class InsightAiExplainService {
                         factSummary, changes, List.of(), List.of(), hb, ha);
                 auditLog.record("change-attribution", subject, true, properties.getModel(),
                         String.valueOf(degraded.getOrDefault("summary", "")));
-                return degraded;
+                return withAggregated(degraded, aggregated);
             }
             Map<String, Object> degraded = InsightAiExplainSchema.buildChangeAttributionResponse(
                     true, "失败", reason,
@@ -416,8 +418,18 @@ public class InsightAiExplainService {
                     factSummary, changes, List.of(), List.of(), hb, ha);
             auditLog.record("change-attribution", subject, true, properties.getModel(),
                     String.valueOf(degraded.getOrDefault("summary", "")));
-            return degraded;
+            return withAggregated(degraded, aggregated);
         }
+    }
+
+    /**
+     * 调用太多时标成汇总，本地对比仍留在结果里。
+     */
+    private static Map<String, Object> withAggregated(Map<String, Object> body, boolean aggregated) {
+        if (aggregated && body != null) {
+            body.put("aggregated", true);
+        }
+        return body;
     }
 
     /**

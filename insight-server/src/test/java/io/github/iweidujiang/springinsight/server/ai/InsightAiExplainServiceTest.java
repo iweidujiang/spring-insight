@@ -165,6 +165,56 @@ class InsightAiExplainServiceTest {
     }
 
     /**
+     * 调用太多时不再拒绝。没开解读时，错误率、耗时和新增依赖仍在。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void changeAttribution_overBudgetStillReturnsLocalFacts() {
+        InsightServerStorageProperties storage = new InsightServerStorageProperties();
+        storage.setSnapshotQueryMaxSpans(1);
+        InMemorySpanStore store = changeAttributionStore();
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, storage);
+        long now = System.currentTimeMillis();
+        long hour = 3_600_000L;
+        Map<String, Object> after = persistence.summarizeChangeWindow(now - 2 * hour, now);
+        assertEquals(Boolean.TRUE, after.get("aggregated"));
+        List<Map<String, Object>> services = (List<Map<String, Object>>) after.get("services");
+        assertTrue(services.stream().anyMatch(row -> "sca-user".equals(row.get("serviceName"))
+                && ((Number) row.get("errorRate")).doubleValue() > 0
+                && ((Number) row.get("p95Ms")).longValue() > 0));
+        List<Map<String, Object>> edges = (List<Map<String, Object>>) after.get("edges");
+        assertTrue(edges.stream().anyMatch(row -> "order-api".equals(row.get("targetService"))));
+
+        InsightRuntimeSettingsService settings = mock(InsightRuntimeSettingsService.class);
+        when(settings.effectiveAi()).thenReturn(props(false, "http://127.0.0.1:1/v1", "k"));
+        InsightPeriodInsightService period = mock(InsightPeriodInsightService.class);
+        when(period.build(org.mockito.ArgumentMatchers.anyInt())).thenReturn(Map.of(
+                "schemaVersion", 1,
+                "hours", 24,
+                "headline", "",
+                "current", Map.of("spanCount", 0L, "errorSpanCount", 0L)
+        ));
+        InsightAiExplainService svc = new InsightAiExplainService(
+                settings,
+                new TraceContextExportService(store),
+                persistence,
+                period,
+                new InsightAiAuditLog(),
+                new ObjectMapper());
+
+        Map<String, Object> body = svc.explainChangeAttribution(2, 2);
+        assertTrue(Boolean.TRUE.equals(body.get("degraded")));
+        assertEquals("未启用", body.get("statusLabel"));
+        assertEquals(Boolean.TRUE, body.get("aggregated"));
+        List<Map<String, Object>> changes = (List<Map<String, Object>>) body.get("changes");
+        assertNotNull(changes);
+        assertTrue(changes.stream().anyMatch(c -> "error_rate".equals(c.get("metric"))
+                && "sca-user".equals(c.get("service"))));
+        assertTrue(changes.stream().anyMatch(c -> "new_dependency".equals(c.get("metric"))
+                && "order-api".equals(c.get("target"))));
+    }
+
+    /**
      * 变更归因：有显著差异时经 Chat Completions 返回结构化结论。
      *
      * @throws Exception mock 失败

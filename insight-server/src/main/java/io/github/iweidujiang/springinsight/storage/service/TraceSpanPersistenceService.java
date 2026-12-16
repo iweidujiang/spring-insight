@@ -2271,6 +2271,7 @@ public class TraceSpanPersistenceService {
     /**
      * 变更归因用半开区间聚合：按服务请求量 / 错误率 / p95、错误类型、依赖边。
      * <p>
+     * 明细超过全量查询上限时不装入整表，改按服务汇总错误率、耗时和依赖，并标明这是汇总。
      * {@code fromInclusiveMs <= 0} 不设下界；{@code toExclusiveMs <= 0} 不设上界。
      * </p>
      *
@@ -2279,6 +2280,9 @@ public class TraceSpanPersistenceService {
      * @return services / errorTypes / edges / spanCount / errorSpanCount
      */
     public Map<String, Object> summarizeChangeWindow(long fromInclusiveMs, long toExclusiveMs) {
+        if (isOverSnapshotBudget()) {
+            return summarizeChangeWindowAggregated(fromInclusiveMs, toExclusiveMs);
+        }
         long spanCount = 0L;
         long errorSpanCount = 0L;
         Map<String, long[]> byService = new HashMap<>();
@@ -2386,6 +2390,81 @@ public class TraceSpanPersistenceService {
         body.put("services", services);
         body.put("errorTypes", errorTypes);
         body.put("edges", edges);
+        return body;
+    }
+
+    /**
+     * 调用太多时的上线前后窗口：服务错误率和 p95、依赖边走存储汇总，错误类型只读错误调用。
+     */
+    private Map<String, Object> summarizeChangeWindowAggregated(long fromInclusiveMs, long toExclusiveMs) {
+        long spanCount = 0L;
+        long errorSpanCount = 0L;
+        List<Map<String, Object>> services = new ArrayList<>();
+        for (ServiceAggregate aggregate : spanStore.aggregateSnapshot(fromInclusiveMs, toExclusiveMs, null)) {
+            if (aggregate == null) {
+                continue;
+            }
+            spanCount += aggregate.spanCount();
+            errorSpanCount += aggregate.errorCount();
+            if (aggregate.serviceName() == null || aggregate.serviceName().isBlank() || aggregate.spanCount() <= 0L) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("serviceName", aggregate.serviceName());
+            row.put("requestCount", aggregate.spanCount());
+            row.put("errorCount", aggregate.errorCount());
+            row.put("errorRate", Math.round((aggregate.errorCount() * 10000.0 / aggregate.spanCount())) / 100.0);
+            row.put("p95Ms", aggregate.p95Duration());
+            services.add(row);
+        }
+        services.sort((a, b) -> Long.compare(
+                ((Number) b.get("requestCount")).longValue(),
+                ((Number) a.get("requestCount")).longValue()));
+
+        Map<String, Map<String, Object>> errorTypeBuckets = new HashMap<>();
+        for (TraceSpan span : spanStore.snapshotErrors(fromInclusiveMs, toExclusiveMs)) {
+            if (span == null || !isError(span)) {
+                continue;
+            }
+            ErrorSpanClassifier.Classification classification = ErrorSpanClassifier.classify(span);
+            String mapKey = classification.kind() + "|" + classification.key();
+            Map<String, Object> row = errorTypeBuckets.computeIfAbsent(mapKey, key -> {
+                Map<String, Object> init = new LinkedHashMap<>();
+                init.put("category", classification.kind());
+                init.put("key", classification.key());
+                init.put("label", classification.label());
+                init.put("count", 0L);
+                return init;
+            });
+            row.put("count", ((Number) row.get("count")).longValue() + 1L);
+        }
+        List<Map<String, Object>> errorTypes = new ArrayList<>(errorTypeBuckets.values());
+        errorTypes.sort((a, b) -> Long.compare(
+                ((Number) b.get("count")).longValue(),
+                ((Number) a.get("count")).longValue()));
+
+        List<Map<String, Object>> edges = new ArrayList<>();
+        for (DependencyEdgeAggregate edge : spanStore.aggregateDependencies(fromInclusiveMs, toExclusiveMs)) {
+            if (edge == null || edge.callCount() <= 0 || isHotEdgeExcludedComponent(edge.component())) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("sourceService", edge.sourceService() != null ? edge.sourceService() : "");
+            row.put("targetService", edge.targetService() != null ? edge.targetService() : "");
+            row.put("callCount", edge.callCount());
+            edges.add(row);
+        }
+        edges.sort((a, b) -> Long.compare(
+                ((Number) b.get("callCount")).longValue(),
+                ((Number) a.get("callCount")).longValue()));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("spanCount", spanCount);
+        body.put("errorSpanCount", errorSpanCount);
+        body.put("services", services);
+        body.put("errorTypes", errorTypes);
+        body.put("edges", edges);
+        body.put("aggregated", true);
         return body;
     }
 
