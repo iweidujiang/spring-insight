@@ -136,7 +136,8 @@ function normalizeDependency(raw: any) {
     ...(edgeKind ? { edgeKind } : {}),
     ...(targetNodeKind ? { targetNodeKind } : {}),
     ...(component ? { component } : {}),
-    ...(messagingOperation ? { messagingOperation } : {})
+    ...(messagingOperation ? { messagingOperation } : {}),
+    errorCount: Number(raw.error_count ?? raw.errorCount ?? 0)
   }
 }
 

@@ -50,11 +50,14 @@ public final class DependencyEdgeCalculator {
                 }
                 String src = s.getServiceName() != null ? s.getServiceName() : "";
                 Key k = new Key(src, remote.trim());
-                long[] a = agg.computeIfAbsent(k, x -> new long[]{0L, 0L, 0L});
+                long[] a = agg.computeIfAbsent(k, x -> new long[]{0L, 0L, 0L, 0L});
                 a[0]++;
                 a[1] += ServiceAggregateCalculator.durationOf(s);
                 if (t > a[2]) {
                     a[2] = t;
+                }
+                if (ServiceAggregateCalculator.isError(s)) {
+                    a[3]++;
                 }
                 String component = s.getComponent() != null ? s.getComponent().trim() : "";
                 if (!component.isEmpty()) {
@@ -79,7 +82,8 @@ public final class DependencyEdgeCalculator {
                     e.getValue()[1],
                     e.getValue()[2],
                     componentByKey.get(e.getKey()),
-                    messagingOpByKey.get(e.getKey())));
+                    messagingOpByKey.get(e.getKey()),
+                    e.getValue()[3]));
         }
         return out;
     }

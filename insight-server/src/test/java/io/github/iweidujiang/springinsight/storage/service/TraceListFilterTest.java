@@ -756,6 +756,52 @@ class TraceListFilterTest {
     }
 
     @Test
+    void serviceDependencies_showsMongoAsDatastoreAndSkipsHotEdges() {
+        long now = System.currentTimeMillis();
+        TraceSpan http = span("sca-gateway", "t-mongo", "GET /call-mongo-note", true, now - 1_000, 200);
+        http.setSpanKind("CLIENT");
+        http.setComponent("SpringCloudGateway");
+        http.setRemoteService("sca-order");
+
+        TraceSpan feign = span("sca-order", "t-mongo", "GET /user/mongo", true, now - 900, 40);
+        feign.setSpanKind("CLIENT");
+        feign.setComponent("OpenFeign");
+        feign.setRemoteService("sca-user");
+
+        TraceSpan insert = span("sca-user", "t-mongo", "MONGODB insert sca_demo_notes", true, now - 800, 6);
+        insert.setSpanId("t-mongo-insert");
+        insert.setSpanKind("CLIENT");
+        insert.setComponent("MONGODB");
+        insert.setRemoteService("sca-demo-mongo:27017");
+
+        TraceSpan find = span("sca-user", "t-mongo", "MONGODB find sca_demo_notes", false, now - 700, 4);
+        find.setSpanId("t-mongo-find");
+        find.setSpanKind("CLIENT");
+        find.setComponent("MONGODB");
+        find.setRemoteService("sca-demo-mongo:27017");
+        find.setStatusCode("ERROR");
+
+        TraceSpanPersistenceService persistence = persistence(http, feign, insert, find);
+        List<Map<String, Object>> deps = persistence.getServiceDependencies(24);
+        Map<String, Object> mongo = deps.stream()
+                .filter(d -> "sca-demo-mongo:27017".equals(d.get("target_service")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("sca-user", mongo.get("source_service"));
+        assertEquals("datastore", mongo.get("edge_kind"));
+        assertEquals("datastore", mongo.get("target_node_kind"));
+        assertEquals("MONGODB", mongo.get("component"));
+        assertEquals(2L, ((Number) mongo.get("call_count")).longValue());
+        assertEquals(1L, ((Number) mongo.get("error_count")).longValue());
+
+        Map<String, Object> window = persistence.summarizeWindow(now - 3_600_000L, now + 1_000L, 10);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> hotEdges = (List<Map<String, Object>>) window.get("hotEdges");
+        assertTrue(hotEdges.stream().noneMatch(edge ->
+                "sca-demo-mongo:27017".equals(String.valueOf(edge.get("targetService")))));
+    }
+
+    @Test
     void envFilterAlignsTopologyTracesAndCounts() {
         long now = System.currentTimeMillis();
         TraceSpan dev = span("order", "t-dev", "GET /dev", true, now - 1_000, 40);

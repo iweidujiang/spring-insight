@@ -490,6 +490,12 @@ public class TraceSpanPersistenceService {
                     row.put("messaging_operation", op.trim().toLowerCase(Locale.ROOT));
                 }
             }
+            if (isMongoComponentName(edge.component())) {
+                row.put("edge_kind", "datastore");
+                row.put("target_node_kind", "datastore");
+                row.put("component", "MONGODB");
+            }
+            row.put("error_count", edge.errorCount());
             long lastMs = edge.lastStartMs();
             if (lastMs > 0L) {
                 row.put("last_seen", Instant.ofEpochMilli(lastMs).truncatedTo(ChronoUnit.SECONDS).toString());
@@ -2073,7 +2079,7 @@ public class TraceSpanPersistenceService {
                 }
                 durationsByService.computeIfAbsent(name, x -> new ArrayList<>()).add(Math.max(0L, dur));
             }
-            // 仪表盘热边：不含库 / 缓存 / 消息目的地
+            // 仪表盘热边：不含库、缓存、消息目的地和文档库实例
             if (!isHotEdgeExcludedRemote(s)) {
                 String remote = s.getRemoteService();
                 if (remote != null && !remote.isBlank()) {
@@ -2886,13 +2892,23 @@ public class TraceSpanPersistenceService {
     }
 
     /**
-     * 热点依赖与变更归因不统计库、缓存、Rabbit 目的地和 Kafka Topic。
+     * @param component 组件名
+     * @return true 表示文档库
+     */
+    static boolean isMongoComponentName(String component) {
+        return component != null && "MONGODB".equalsIgnoreCase(component.trim());
+    }
+
+    /**
+     * 热点依赖与变更归因不统计库、缓存、Rabbit 目的地、Kafka Topic 和文档库实例。
      *
      * @param component 组件名
      * @return true 表示排除
      */
     static boolean isHotEdgeExcludedComponent(String component) {
-        return isTopologyExcludedComponent(component) || isKafkaComponentName(component);
+        return isTopologyExcludedComponent(component)
+                || isKafkaComponentName(component)
+                || isMongoComponentName(component);
     }
 
     /**

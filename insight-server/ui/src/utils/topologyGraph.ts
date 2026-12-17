@@ -15,16 +15,24 @@ export interface ServiceDependency {
   avgDuration?: number
   /** messaging = Rabbit 等消息边；缺省为普通服务调用 */
   edgeKind?: string
-  /** messaging = 交换机 / 队列等目的地节点 */
+  /** messaging = 交换机 / 队列等目的地节点；datastore = 文档库实例 */
   targetNodeKind?: string
   component?: string
   messagingOperation?: string
+  errorCount?: number
 }
 
 /** 是否为消息类依赖边 */
 export function isMessagingDependency(dep: ServiceDependency | null | undefined): boolean {
   return String(dep?.edgeKind || '').toLowerCase() === 'messaging'
     || String(dep?.targetNodeKind || '').toLowerCase() === 'messaging'
+}
+
+/** 是否为文档库依赖边 */
+export function isDatastoreDependency(dep: ServiceDependency | null | undefined): boolean {
+  return String(dep?.edgeKind || '').toLowerCase() === 'datastore'
+    || String(dep?.targetNodeKind || '').toLowerCase() === 'datastore'
+    || String(dep?.component || '').toUpperCase() === 'MONGODB'
 }
 
 export interface TopologyHighlight {
@@ -233,6 +241,8 @@ export function buildTopologyOption(
   const hasSelectionHighlight = !!(highlight.edge || highlight.node || hasPathHighlight)
   const messagingNodes = new Set<string>()
   const messagingComponentByNode = new Map<string, string>()
+  const datastoreNodes = new Set<string>()
+  const datastoreErrors = new Map<string, number>()
   for (const dep of dependencies) {
     if (isMessagingDependency(dep) && dep.targetService) {
       messagingNodes.add(dep.targetService)
@@ -241,13 +251,22 @@ export function buildTopologyOption(
         messagingComponentByNode.set(dep.targetService, component)
       }
     }
+    if (isDatastoreDependency(dep) && dep.targetService) {
+      datastoreNodes.add(dep.targetService)
+      datastoreErrors.set(
+        dep.targetService,
+        (datastoreErrors.get(dep.targetService) || 0) + (Number(dep.errorCount) || 0)
+      )
+    }
   }
   const messagingEdgeColor = darkTech ? 'rgba(167, 139, 250, 0.85)' : '#7c3aed'
+  const datastoreEdgeColor = darkTech ? 'rgba(56, 189, 248, 0.9)' : '#0369a1'
 
   dependencies.forEach((dep) => {
     callCounts.set(dep.sourceService, (callCounts.get(dep.sourceService) || 0) + dep.callCount)
     callCounts.set(dep.targetService, (callCounts.get(dep.targetService) || 0) + dep.callCount)
     const messaging = isMessagingDependency(dep)
+    const datastore = isDatastoreDependency(dep)
     const edgeHit =
       !!highlight.edge &&
       highlight.edge.source === dep.sourceService &&
@@ -264,6 +283,8 @@ export function buildTopologyOption(
       edgeColor = darkTech ? 'rgba(45, 212, 191, 0.85)' : theme.brand
     } else if (messaging) {
       edgeColor = messagingEdgeColor
+    } else if (datastore) {
+      edgeColor = datastoreEdgeColor
     } else if (dep.avgDuration && dep.avgDuration > 1000) {
       edgeColor = darkTech ? 'rgba(239, 68, 68, 0.9)' : theme.danger // 慢调用 - 红色
       isEdgeError = true
@@ -288,7 +309,7 @@ export function buildTopologyOption(
             : (isEdgeError ? 1 : 0.9)
     }
 
-    if ((darkTech && !edgeHit && !onUpstreamPath) || (messaging && !edgeHit)) {
+    if ((darkTech && !edgeHit && !onUpstreamPath) || ((messaging || datastore) && !edgeHit)) {
       edgeLineStyle.type = 'dashed' as const
       edgeLineStyle.dashOffset = 0
       if (isEdgeError) {
@@ -302,25 +323,29 @@ export function buildTopologyOption(
           : dep.messagingOperation === 'process'
             ? '消费'
             : '消息')
-      : ''
+      : datastore
+        ? '数据访问'
+        : ''
 
     links.push({
       source: dep.sourceService,
       target: dep.targetService,
       value: dep.callCount,
       avgDuration: dep.avgDuration ?? 0,
-      edgeKind: messaging ? 'messaging' : undefined,
+      edgeKind: messaging ? 'messaging' : datastore ? 'datastore' : undefined,
       component: dep.component,
       messagingOperation: dep.messagingOperation,
       label: {
         show: !compact || dependencies.length <= 12,
-        formatter: messaging ? `${opLabel} ${dep.callCount}` : `${dep.callCount}`,
+        formatter: opLabel ? `${opLabel} ${dep.callCount}` : `${dep.callCount}`,
         fontSize: compact ? 10 : 11,
         color: edgeHit || onUpstreamPath
           ? theme.brand
           : messaging
             ? messagingEdgeColor
-            : (darkTech ? 'rgba(255,255,255,0.7)' : theme.inkSoft),
+            : datastore
+              ? datastoreEdgeColor
+              : (darkTech ? 'rgba(255,255,255,0.7)' : theme.inkSoft),
         fontWeight: edgeHit ? 700 : onUpstreamPath ? 600 : 500,
         backgroundColor: darkTech ? 'rgba(15, 23, 42, 0.8)' : theme.surface,
         padding: [2, 6],
@@ -347,19 +372,25 @@ export function buildTopologyOption(
     const onUpstreamNode = pathNodes.has(name)
     const dimmed = hasSelectionHighlight && !nodeHit && !onSelectedEdge && !onUpstreamNode
     const messagingNode = messagingNodes.has(name)
+    const datastoreNode = datastoreNodes.has(name)
     const kafkaNode = messagingComponentByNode.get(name) === 'KAFKA'
     const health = healthBy?.[name]
-    const errorCount = Number(errorBy[name]) || 0
+    const errorCount = datastoreNode
+      ? (datastoreErrors.get(name) || 0)
+      : (Number(errorBy[name]) || 0)
+    const specialNode = messagingNode || datastoreNode
     const color = messagingNode
       ? (darkTech ? '#a78bfa' : '#7c3aed')
-      : resolveNodeColor(
+      : datastoreNode
+        ? (darkTech ? '#38bdf8' : '#0369a1')
+        : resolveNodeColor(
           health?.level,
           errorCount,
           theme,
           index,
           healthEnabled
         )
-    const icon = messagingNode ? '📨' : inferServiceIcon(name)
+    const icon = messagingNode ? '📨' : datastoreNode ? '🗄' : inferServiceIcon(name)
     const pathAccent = onSelectedEdge || onUpstreamNode
 
     const baseSize = Math.max(
@@ -370,15 +401,15 @@ export function buildTopologyOption(
     return {
       name,
       value,
-      nodeKind: messagingNode ? 'messaging' : 'service',
-      healthScore: messagingNode ? undefined : health?.score,
-      healthLevel: messagingNode ? undefined : health?.level,
-      healthErrorRate: messagingNode ? undefined : health?.errorRate,
-      healthP95: messagingNode ? undefined : health?.p95,
-      healthHasData: messagingNode ? undefined : health?.hasData,
+      nodeKind: messagingNode ? 'messaging' : datastoreNode ? 'datastore' : 'service',
+      healthScore: specialNode ? undefined : health?.score,
+      healthLevel: specialNode ? undefined : health?.level,
+      healthErrorRate: specialNode ? undefined : health?.errorRate,
+      healthP95: specialNode ? undefined : health?.p95,
+      healthHasData: specialNode ? undefined : health?.hasData,
       errorCount: messagingNode ? 0 : errorCount,
       symbolSize: baseSize,
-      symbol: messagingNode ? 'diamond' : 'roundRect',
+      symbol: messagingNode ? 'diamond' : datastoreNode ? 'circle' : 'roundRect',
       itemStyle: {
         color: {
           type: 'linear' as const,
@@ -406,7 +437,11 @@ export function buildTopologyOption(
         show: true,
         position: 'bottom' as const,
         distance: 8,
-        formatter: messagingNode ? (kafkaNode ? '{b}\nKafka' : '{b}\n消息') : '{b}',
+        formatter: messagingNode
+          ? (kafkaNode ? '{b}\nKafka' : '{b}\n消息')
+          : datastoreNode
+            ? '{b}\n文档库'
+            : '{b}',
         fontSize: compact ? 10 : nodeHit || onSelectedEdge ? 13 : 12,
         fontWeight: nodeHit || onSelectedEdge ? 700 : 600,
         color: dimmed ? theme.muted : (darkTech ? 'rgba(255,255,255,0.9)' : theme.ink),
@@ -487,11 +522,21 @@ export function buildTopologyOption(
           const d = params.data
           const avg = d.avgDuration != null ? `<br/>平均耗时: ${d.avgDuration} ms` : ''
           const kafka = String(d.component || '').toUpperCase() === 'KAFKA'
-          const kind = d.edgeKind === 'messaging' ? (kafka ? 'Kafka<br/>' : '消息<br/>') : ''
-          return `<div style="font-weight:700">${d.source} → ${d.target}</div>${kind}调用: ${d.value} 次${avg}<br/><span style="opacity:.75">点击选中 / 下钻链路</span>`
+          const kind = d.edgeKind === 'messaging'
+            ? (kafka ? 'Kafka<br/>' : '消息<br/>')
+            : d.edgeKind === 'datastore'
+              ? '文档库<br/>'
+              : ''
+          const action = d.edgeKind === 'datastore' ? '数据访问' : '调用'
+          return `<div style="font-weight:700">${d.source} → ${d.target}</div>${kind}${action}: ${d.value} 次${avg}<br/><span style="opacity:.75">点击选中</span>`
+        }
+        const d = params.data || {}
+        if (d.nodeKind === 'datastore') {
+          const errors = Number(d.errorCount) || 0
+          const errorLine = errors > 0 ? `<br/>错误: ${errors}` : ''
+          return `<div style="font-weight:700">${d.name || params.name}</div>文档库<br/>关联调用: ${d.value}${errorLine}<br/><span style="opacity:.75">点击查看谁在访问</span>`
         }
         const spanHint = solo ? '本机 Span' : '关联调用'
-        const d = params.data || {}
         let healthLine = ''
         if (d.healthScore != null && d.healthLevel) {
           healthLine = `<br/>健康分: <b>${d.healthScore}</b>（${levelLabel(d.healthLevel)}）`

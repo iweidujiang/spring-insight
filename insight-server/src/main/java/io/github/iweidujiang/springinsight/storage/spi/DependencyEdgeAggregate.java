@@ -10,6 +10,7 @@ package io.github.iweidujiang.springinsight.storage.spi;
  * @param lastStartMs         最近一次 Span 开始时间（毫秒）；无则 0
  * @param component           代表性组件（如 RABBITMQ）；可空
  * @param messagingOperation  消息操作（publish / process）；可空
+ * @param errorCount          这条边上的错误次数
  * @author 苏渡苇
  * @since 2026-11-30
  */
@@ -20,6 +21,21 @@ public record DependencyEdgeAggregate(
         long durationSumMs,
         long lastStartMs,
         String component,
-        String messagingOperation
+        String messagingOperation,
+        long errorCount
 ) {
+    /**
+     * 未单独统计错误次数时，错误次数记为 0。
+     */
+    public DependencyEdgeAggregate(
+            String sourceService,
+            String targetService,
+            long callCount,
+            long durationSumMs,
+            long lastStartMs,
+            String component,
+            String messagingOperation) {
+        this(sourceService, targetService, callCount, durationSumMs, lastStartMs,
+                component, messagingOperation, 0L);
+    }
 }

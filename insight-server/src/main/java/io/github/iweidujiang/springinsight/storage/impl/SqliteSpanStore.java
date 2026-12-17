@@ -752,7 +752,8 @@ public class SqliteSpanStore implements SpanStore {
                            COALESCE(SUM(duration_ms), 0),
                            COALESCE(MAX(start_time), 0),
                            MAX(component),
-                           MAX(messaging_operation)
+                           MAX(messaging_operation),
+                           COALESCE(SUM(error), 0)
                     FROM spans
                     WHERE remote_service IS NOT NULL AND remote_service != ''
                       AND start_time >= ?
@@ -782,7 +783,8 @@ public class SqliteSpanStore implements SpanStore {
                                 rs.getLong(4),
                                 rs.getLong(5),
                                 rs.getString(6),
-                                rs.getString(7)));
+                                rs.getString(7),
+                                rs.getLong(8)));
                     }
                 }
             } catch (SQLException e) {

@@ -89,7 +89,7 @@
         </div>
       </section>
 
-      <div class="si-svc-detail__ctas">
+      <div v-if="summary.found && !summary.external" class="si-svc-detail__ctas">
         <el-button type="primary" plain size="small" @click="goTraces()">全部链路</el-button>
         <el-button type="danger" plain size="small" @click="goTraces({ status: 'error' })">仅错误</el-button>
         <el-button size="small" @click="goTopology">打开拓扑</el-button>
@@ -168,7 +168,8 @@
             <p class="si-svc-detail__deps-label">出站 →</p>
             <ul v-if="summary.outbound.length" class="si-svc-detail__deps">
               <li v-for="(e, i) in summary.outbound" :key="'o' + i">
-                <el-button link type="primary" size="small" @click="goService(e.targetService)">
+                <span v-if="isDatastoreDep(e)">文档库 {{ e.targetService }}</span>
+                <el-button v-else link type="primary" size="small" @click="goService(e.targetService)">
                   {{ e.targetService }}
                 </el-button>
                 <span class="si-svc-detail__deps-count">×{{ e.callCount }}</span>
@@ -248,6 +249,7 @@ import {
   mergeQuery,
   persistWindow,
   persistService,
+  readStoredService,
   resolveWindow,
   windowHours,
   windowQueryPatch,
@@ -646,6 +648,11 @@ const goTopology = () => {
   })
 }
 
+const isDatastoreDep = (edge: { edgeKind?: string; targetNodeKind?: string; component?: string }) => {
+  const kind = String(edge?.edgeKind || edge?.targetNodeKind || '').toLowerCase()
+  return kind === 'datastore' || String(edge?.component || '').toUpperCase() === 'MONGODB'
+}
+
 const goService = (name: string) => {
   const n = String(name || '').trim()
   if (!n) return
@@ -682,6 +689,9 @@ const load = async () => {
   try {
     const data = await ApiService.getServiceSummary(name, observationWindow.value, 15, 10)
     summary.value = data
+    if ((!data.found || data.external) && readStoredService() === name) {
+      persistService('')
+    }
     if (!data.found) {
       deeplinkHint.value = `近 ${hours.value === 0 ? '全部' : hours.value + ' 小时'}窗口内未找到服务「${name}」的 Span；可扩大时间窗或从拓扑重新进入。`
     }

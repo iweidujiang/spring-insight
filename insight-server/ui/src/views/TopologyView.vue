@@ -115,6 +115,10 @@
                 <span>{{ graphServiceCount }} 个服务</span>
                 <span>·</span>
                 <span>{{ graphDependencies.length }} 条调用链路</span>
+                <template v-if="hasDatastore">
+                  <span>·</span>
+                  <span>圆点 = 文档库</span>
+                </template>
                 <span v-if="minCallCount > 0 && graphDependencies.length < dependencies.length">
                   （已滤 {{ dependencies.length - graphDependencies.length }}）
                 </span>
@@ -226,7 +230,13 @@
               <p class="si-topo-rail__kicker">{{ nodeKindLabel(selection.service) }}</p>
               <p class="si-topo-rail__name">{{ selection.service }}</p>
               <p
-                v-if="!isMessagingNode(selection.service) && getServicePresence(selection.service) === 'stale'"
+                v-if="isDatastoreNode(selection.service) && datastoreCallerText(selection.service)"
+                class="si-topo-rail__path-hint"
+              >
+                访问来自 {{ datastoreCallerText(selection.service) }}
+              </p>
+              <p
+                v-if="!isMessagingNode(selection.service) && !isDatastoreNode(selection.service) && getServicePresence(selection.service) === 'stale'"
                 class="si-topo-rail__stale"
                 :title="presenceTitleFor(selection.service)"
               >
@@ -235,11 +245,17 @@
               <dl class="si-topo-rail__stats">
                 <div><dt>关联调用</dt><dd>{{ nodeCallCount(selection.service) }}</dd></div>
                 <div><dt>平均耗时</dt><dd>{{ formatMs(nodeAvgMs(selection.service)) }}</dd></div>
-                <div v-if="!isMessagingNode(selection.service)">
+                <div v-if="isDatastoreNode(selection.service)">
+                  <dt>错误</dt>
+                  <dd :class="{ 'si-topo-text--danger': datastoreErrorCount(selection.service) > 0 }">
+                    {{ datastoreErrorCount(selection.service) }}
+                  </dd>
+                </div>
+                <div v-else-if="!isMessagingNode(selection.service)">
                   <dt>错误</dt>
                   <dd :class="{ 'si-topo-text--danger': nodeErrorCount(selection.service) > 0 }">{{ nodeErrorCount(selection.service) }}</dd>
                 </div>
-                <div v-if="!isMessagingNode(selection.service) && nodeHealth(selection.service)">
+                <div v-if="!isMessagingNode(selection.service) && !isDatastoreNode(selection.service) && nodeHealth(selection.service)">
                   <dt>
                     健康分
                     <el-tooltip
@@ -263,7 +279,7 @@
                     <span class="si-topo-rail__level">{{ healthLevelText(nodeHealth(selection.service)!.level) }}</span>
                   </dd>
                 </div>
-                <template v-if="!isMessagingNode(selection.service) && nodeHealth(selection.service)">
+                <template v-if="!isMessagingNode(selection.service) && !isDatastoreNode(selection.service) && nodeHealth(selection.service)">
                   <div>
                     <dt>错误率</dt>
                     <dd>{{ formatHealthRate(nodeHealth(selection.service)!.errorRate) }}</dd>
@@ -280,7 +296,7 @@
               </dl>
               <div class="si-topo-rail__actions">
                 <el-button
-                  v-if="!isMessagingNode(selection.service)"
+                  v-if="!isMessagingNode(selection.service) && !isDatastoreNode(selection.service)"
                   type="primary"
                   size="small"
                   class="si-topo-btn--block"
@@ -289,7 +305,7 @@
                   服务详情
                 </el-button>
                 <el-button
-                  v-if="!isMessagingNode(selection.service)"
+                  v-if="!isMessagingNode(selection.service) && !isDatastoreNode(selection.service)"
                   type="primary"
                   plain
                   size="small"
@@ -298,6 +314,15 @@
                 >
                   查看该服务链路
                 </el-button>
+                <el-button
+                  v-if="isDatastoreNode(selection.service) && datastoreCaller(selection.service)"
+                  type="primary"
+                  size="small"
+                  class="si-topo-btn--block"
+                  @click="goServiceTraces(datastoreCaller(selection.service))"
+                >
+                  查看 {{ datastoreCaller(selection.service) }} 的链路
+                </el-button>
                 <el-button size="small" class="si-topo-btn--block" @click="clearSelection">
                   取消选中
                 </el-button>
@@ -305,7 +330,7 @@
             </template>
 
             <template v-else-if="selection.kind === 'edge' && selection.service && selection.peer">
-              <p class="si-topo-rail__kicker">{{ isMessagingEdge(selection.service, selection.peer) ? '消息链路' : '调用链路' }}</p>
+              <p class="si-topo-rail__kicker">{{ edgeKindLabel(selection.service, selection.peer) }}</p>
               <p class="si-topo-rail__edge">
                 <span>{{ selection.service }}</span>
                 <el-icon class="si-topo-rail__arrow"><ArrowRight /></el-icon>
@@ -324,7 +349,7 @@
                   查看调用方链路
                 </el-button>
                 <el-button
-                  v-if="!isMessagingEdge(selection.service, selection.peer)"
+                  v-if="!isMessagingEdge(selection.service, selection.peer) && !isDatastoreEdge(selection.service, selection.peer)"
                   size="small"
                   class="si-topo-btn--block"
                   @click="goServiceTraces(selection.peer)"
@@ -332,7 +357,7 @@
                   查看被调方链路
                 </el-button>
                 <el-button
-                  v-if="!isMessagingEdge(selection.service, selection.peer)"
+                  v-if="!isMessagingEdge(selection.service, selection.peer) && !isDatastoreEdge(selection.service, selection.peer)"
                   type="info"
                   plain
                   size="small"
@@ -418,6 +443,7 @@ import { useTheme } from '../composables/useTheme'
 import {
   buildTopologyOption,
   collectUpstreamPath,
+  isDatastoreDependency,
   isMessagingDependency,
   resolveTopologyClick,
   type ServiceHealthInfo
@@ -444,6 +470,7 @@ import {
   mergeQuery,
   persistWindow,
   persistService,
+  readStoredService,
   resolveEnv,
   resolveWindow,
   windowHours,
@@ -509,13 +536,15 @@ const graphServiceCount = computed(() => {
   const names = new Set<string>()
   graphDependencies.value.forEach((d: any) => {
     if (d.sourceService) names.add(d.sourceService)
-    if (d.targetService) names.add(d.targetService)
+    if (d.targetService && !isDatastoreDependency(d)) names.add(d.targetService)
   })
   if (minCallCount.value <= 0) {
     serviceNames.value.forEach((n) => names.add(n))
   }
   return names.size
 })
+
+const hasDatastore = computed(() => graphDependencies.value.some((d) => isDatastoreDependency(d)))
 
 /** 过滤后仍出现在边上的服务；过滤开启时不再补孤立节点 */
 const graphStandaloneServices = computed(() => {
@@ -591,7 +620,7 @@ const depColumns: SiColumn<DepRow>[] = [
   {
     key: 'kind',
     label: '类型',
-    value: (row) => (isKafkaEdge(row) ? 'Kafka' : isMessagingDependency(row) ? '消息' : '服务')
+    value: (row) => (isKafkaEdge(row) ? 'Kafka' : isMessagingDependency(row) ? '消息' : isDatastoreDependency(row) ? '文档库' : '服务')
   },
   { key: 'count', label: '调用次数', value: (row) => row.callCount ?? 0 },
   {
@@ -779,12 +808,52 @@ const isMessagingNode = (name: string) =>
     (d) => isMessagingDependency(d) && d.targetService === name
   )
 
+const isDatastoreNode = (name: string) =>
+  dependencies.value.some(
+    (d) => isDatastoreDependency(d) && d.targetService === name
+  )
+
+const datastoreEdges = (name: string) =>
+  dependencies.value
+    .filter((d) => isDatastoreDependency(d) && d.targetService === name && d.sourceService)
+    .slice()
+    .sort((a, b) => (Number(b.callCount) || 0) - (Number(a.callCount) || 0))
+
+const datastoreCaller = (name: string) => datastoreEdges(name)[0]?.sourceService || ''
+
+const datastoreCallerText = (name: string) =>
+  [...new Set(datastoreEdges(name).map((d) => d.sourceService))].join('、')
+
+const datastoreErrorCount = (name: string) =>
+  dependencies.value
+    .filter((d) => isDatastoreDependency(d) && d.targetService === name)
+    .reduce((sum, d) => sum + (Number(d.errorCount) || 0), 0)
+
+const isDatastoreEdge = (source: string, target: string) =>
+  isDatastoreDependency(findEdge(source, target))
+
+const edgeKindLabel = (source: string, target: string) => {
+  if (isDatastoreEdge(source, target)) return '数据访问'
+  if (isMessagingEdge(source, target)) return '消息链路'
+  return '调用链路'
+}
+
+/** 文档库地址不是服务名，不写入全站服务筛选。 */
+const rememberService = (name: string) => {
+  if (!name || isDatastoreNode(name)) {
+    if (readStoredService() === name) persistService('')
+    return
+  }
+  persistService(name)
+}
+
 const isKafkaNode = (name: string) =>
   dependencies.value.some(
     (d) => isMessagingDependency(d) && isKafkaEdge(d) && d.targetService === name
   )
 
 const nodeKindLabel = (name: string) => {
+  if (isDatastoreNode(name)) return '文档库'
   if (isKafkaNode(name)) return 'Kafka Topic'
   if (isMessagingNode(name)) return '消息目的地'
   return '服务节点'
@@ -841,7 +910,7 @@ const navWindowQuery = () => mergeQuery({}, windowQueryPatch(observationWindow.v
 
 const goDashboard = () => router.push({ path: '/', query: navWindowQuery() })
 const goServiceTraces = (serviceName: string) => {
-  if (!serviceName) return
+  if (!serviceName || isDatastoreNode(serviceName)) return
   persistService(serviceName)
   router.push({
     path: '/traces',
@@ -850,7 +919,7 @@ const goServiceTraces = (serviceName: string) => {
 }
 const goServiceDetail = (serviceName: string) => {
   const name = String(serviceName || '').trim()
-  if (!name) return
+  if (!name || isDatastoreNode(name)) return
   persistService(name)
   router.push({
     path: `/services/${encodeURIComponent(name)}`,
@@ -868,12 +937,12 @@ const syncContextToRoute = async () => {
     ...windowQueryPatch(observationWindow.value)
   }
   if (selection.value.kind === 'node' && selection.value.service) {
-    persistService(selection.value.service)
+    rememberService(selection.value.service)
     patch.service = selection.value.service
     patch.source = null
     patch.target = null
   } else if (selection.value.kind === 'edge' && selection.value.service && selection.value.peer) {
-    persistService(selection.value.service)
+    rememberService(selection.value.service)
     patch.service = selection.value.service
     patch.source = selection.value.service
     patch.target = selection.value.peer
@@ -1104,6 +1173,8 @@ const loadData = async () => {
   } finally {
     loading.value = false
     await syncChart()
+    const storedService = readStoredService()
+    if (storedService && isDatastoreNode(storedService)) persistService('')
     applyRouteSelection()
   }
 }
@@ -1124,9 +1195,10 @@ const applyRouteSelection = () => {
         deeplinkHint.value = deeplinkMissMessage('edge', `${source} → ${target}`)
       }
     } else if (service) {
-      if (serviceNames.value.includes(service)) {
+      if (serviceNames.value.includes(service) || isDatastoreNode(service)) {
         selection.value = { kind: 'node', service }
         edgeExplain.value = null
+        if (isDatastoreNode(service)) rememberService(service)
         updateChart()
       } else {
         deeplinkHint.value = deeplinkMissMessage('service', service)

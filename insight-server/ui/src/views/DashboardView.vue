@@ -517,6 +517,7 @@ import {
   type SloBudget
 } from '../services/ApiService'
 import { formatDuration } from '../utils/traceTimeline'
+import { isDatastoreDependency, isMessagingDependency } from '../utils/topologyGraph'
 import { presenceTitle } from '../utils/servicePresence'
 import { useChartTheme } from '../composables/useChartTheme'
 import {
@@ -927,6 +928,7 @@ const staleServiceCount = computed(
 
 const hotDependencies = computed(() =>
   [...dependencies.value]
+    .filter((dep) => !isDatastoreDependency(dep) && !isMessagingDependency(dep))
     .sort((a, b) => (b.callCount || 0) - (a.callCount || 0))
     .slice(0, 8)
 )
