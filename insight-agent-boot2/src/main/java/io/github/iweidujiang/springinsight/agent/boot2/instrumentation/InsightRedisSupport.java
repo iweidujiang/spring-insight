@@ -1,22 +1,28 @@
 package io.github.iweidujiang.springinsight.agent.boot2.instrumentation;
 
 import io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties;
+import io.github.iweidujiang.springinsight.agent.boot2.context.ReactiveTraceHolder;
 import io.github.iweidujiang.springinsight.agent.boot2.context.TraceContext;
 import io.github.iweidujiang.springinsight.agent.boot2.listener.SpanReportingListener;
 import io.github.iweidujiang.springinsight.agent.boot2.model.TraceSpan;
 import org.springframework.util.StringUtils;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.util.context.ContextView;
 
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Redis CLIENT Span 辅助：命令名、key 截断、慢阈值、上报（不压入 Trace 栈）。
  * <p>同步调用在本线程结束 Span；返回 {@link CompletionStage}（如 Lettuce 6 异步）时延后到完成回调，
- * 并在回调线程短暂恢复调用方 {@link TraceContext} 快照。</p>
+ * 并在回调线程短暂恢复调用方 {@link TraceContext} 快照。响应式命令从订阅记到结束，字段与同步命令相同。</p>
  *
  * @since 2026-10-12
  * @author 公众号：苏渡苇 GitHub：https://github.com/iweidujiang
@@ -45,7 +51,8 @@ public final class InsightRedisSupport {
     }
 
     /**
-     * 从命令参数提取首个 key（String / byte[] / Collection 首元素）。
+     * 从命令参数提取首个 key（String / byte[] / ByteBuffer / Collection 首元素）。
+     * <p>读取 {@link ByteBuffer} 时不移动原缓冲区的读位置，避免把真正的命令参数读空。</p>
      *
      * @param args 方法参数
      * @return 截断后的 key；无法识别时为空串
@@ -61,6 +68,9 @@ public final class InsightRedisSupport {
             if (arg instanceof byte[]) {
                 return truncateKey(new String((byte[]) arg, StandardCharsets.UTF_8));
             }
+            if (arg instanceof ByteBuffer) {
+                return truncateKey(readBuffer((ByteBuffer) arg));
+            }
             if (arg instanceof String) {
                 return truncateKey((String) arg);
             }
@@ -70,6 +80,9 @@ public final class InsightRedisSupport {
                     Object first = col.iterator().next();
                     if (first instanceof byte[]) {
                         return truncateKey(new String((byte[]) first, StandardCharsets.UTF_8));
+                    }
+                    if (first instanceof ByteBuffer) {
+                        return truncateKey(readBuffer((ByteBuffer) first));
                     }
                     if (first != null) {
                         return truncateKey(String.valueOf(first));
@@ -304,6 +317,164 @@ public final class InsightRedisSupport {
         if (listener != null && span != null) {
             listener.reportSpan(TraceSpan.snapshot(span));
         }
+    }
+
+    /**
+     * 响应式命令的返回值若是 {@link Mono} 或 {@link Flux}，改成从订阅记到结束。
+     * 其它返回值原样交回。不把返回值写进 Span。
+     *
+     * @param command  命令名
+     * @param key      已截断的 key
+     * @param remote   对端
+     * @param props    配置
+     * @param listener 上报
+     * @param result   命令方法的返回值
+     * @return 可订阅的包装结果，或原返回值
+     */
+    public static Object traceReactiveResult(String command,
+                                             String key,
+                                             String remote,
+                                             InsightBoot2Properties props,
+                                             SpanReportingListener listener,
+                                             Object result) {
+        if (result instanceof Mono) {
+            return decorateMono((Mono<?>) result, command, key, remote, props, listener);
+        }
+        if (result instanceof Flux) {
+            return decorateFlux((Flux<?>) result, command, key, remote, props, listener);
+        }
+        return result;
+    }
+
+    /**
+     * 读取缓冲区当前内容，不移动调用方的读位置。
+     *
+     * @param buffer 命令参数
+     * @return 文本；空缓冲区为空串
+     */
+    private static String readBuffer(ByteBuffer buffer) {
+        ByteBuffer view = buffer.asReadOnlyBuffer();
+        byte[] bytes = new byte[view.remaining()];
+        view.get(bytes);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 订阅时再找当前链路：Reactor 上下文优先，没有则用线程上的链路。
+     *
+     * @param ctx 订阅时的上下文
+     * @return 父 Span
+     */
+    private static Optional<TraceSpan> parentOf(ContextView ctx) {
+        Optional<TraceSpan> fromReactor = ReactiveTraceHolder.current(ctx);
+        if (fromReactor.isPresent()) {
+            return fromReactor;
+        }
+        return TraceContext.currentSpan();
+    }
+
+    /**
+     * @param source   原始 Mono
+     * @param command  命令名
+     * @param key      已截断的 key
+     * @param remote   对端
+     * @param props    配置
+     * @param listener 上报
+     * @return 订阅后才开始计时的 Mono
+     */
+    private static Mono<?> decorateMono(Mono<?> source,
+                                        String command,
+                                        String key,
+                                        String remote,
+                                        InsightBoot2Properties props,
+                                        SpanReportingListener listener) {
+        return Mono.deferContextual(ctx -> {
+            Mono<Object> typed = source.cast(Object.class);
+            Optional<TraceSpan> parent = parentOf(ctx);
+            if (!parent.isPresent() || props == null || !props.isEnabled() || !props.isRedisTracingEnabled()) {
+                return typed;
+            }
+            TraceSpan span = openClientSpan(parent.get(), command, key, remote);
+            long start = System.currentTimeMillis();
+            AtomicBoolean done = new AtomicBoolean();
+            return typed
+                    .doOnError(error -> finishOnce(done, span, props, listener, start, error))
+                    .doOnSuccess(ignored -> finishOnce(done, span, props, listener, start, null))
+                    .doOnCancel(() -> finishOnce(done, span, props, listener, start, null));
+        });
+    }
+
+    /**
+     * @param source   原始 Flux
+     * @param command  命令名
+     * @param key      已截断的 key
+     * @param remote   对端
+     * @param props    配置
+     * @param listener 上报
+     * @return 订阅后才开始计时的 Flux；元素本身不写入 Span
+     */
+    private static Flux<?> decorateFlux(Flux<?> source,
+                                        String command,
+                                        String key,
+                                        String remote,
+                                        InsightBoot2Properties props,
+                                        SpanReportingListener listener) {
+        return Flux.deferContextual(ctx -> {
+            Flux<Object> typed = source.cast(Object.class);
+            Optional<TraceSpan> parent = parentOf(ctx);
+            if (!parent.isPresent() || props == null || !props.isEnabled() || !props.isRedisTracingEnabled()) {
+                return typed;
+            }
+            TraceSpan span = openClientSpan(parent.get(), command, key, remote);
+            long start = System.currentTimeMillis();
+            AtomicBoolean done = new AtomicBoolean();
+            return typed
+                    .doOnError(error -> finishOnce(done, span, props, listener, start, error))
+                    .doOnComplete(() -> finishOnce(done, span, props, listener, start, null))
+                    .doOnCancel(() -> finishOnce(done, span, props, listener, start, null));
+        });
+    }
+
+    /**
+     * 按同步命令同一套字段建 CLIENT Span，不压入 Trace 栈。
+     *
+     * @param parent  当前链路
+     * @param command 命令名
+     * @param key     已截断的 key
+     * @param remote  对端
+     * @return 未结束的 Span
+     */
+    private static TraceSpan openClientSpan(TraceSpan parent, String command, String key, String remote) {
+        String cmd = StringUtils.hasText(command) ? command : "UNKNOWN";
+        TraceSpan span = new TraceSpan(parent.getTraceId(), parent.getSpanId());
+        span.setSampled(parent.isSampled());
+        span.setSpanKind("CLIENT");
+        span.setComponent("REDIS");
+        span.setOperationName("REDIS " + cmd);
+        String remoteName = StringUtils.hasText(remote) ? remote : "redis";
+        span.setRemoteService(remoteName);
+        span.addTag("db.system", "redis");
+        span.addTag("redis.command", cmd);
+        if (StringUtils.hasText(key)) {
+            span.addTag("redis.key", key);
+            span.setRemoteEndpoint(key.length() > 120 ? key.substring(0, 120) + "…" : key);
+        }
+        return span;
+    }
+
+    /**
+     * 结束信号可能重叠，只上报一次。
+     */
+    private static void finishOnce(AtomicBoolean done,
+                                   TraceSpan span,
+                                   InsightBoot2Properties props,
+                                   SpanReportingListener listener,
+                                   long startMs,
+                                   Throwable error) {
+        if (!done.compareAndSet(false, true)) {
+            return;
+        }
+        finishSync(span, props, listener, startMs, error);
     }
 
     /**

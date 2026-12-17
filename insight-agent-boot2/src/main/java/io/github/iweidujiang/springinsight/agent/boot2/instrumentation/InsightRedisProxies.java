@@ -22,8 +22,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Redis {@link RedisConnectionFactory} / {@link RedisConnection} / JedisPool JDK·CGLIB 代理。
- * <p>工厂代理保留原 Bean 全部接口（如 Lettuce + Reactive），仅包装同步连接与 Lettuce 原生异步命令；
- * Reactive 连接原样透传。JedisPool{@code getResource} 返回的连接会被包装，{@code close} 归还后清理代理状态。</p>
+ * <p>工厂代理保留原 Bean 全部接口（如 Lettuce + Reactive）。同步连接、Lettuce 原生异步命令，
+ * 以及响应式连接和 {@code reactive()} 命令视图都会包装。响应式命令从订阅记到结束，字段与同步命令相同。
+ * JedisPool{@code getResource} 返回的连接会被包装，{@code close} 归还后清理代理状态。</p>
  *
  * @since 2026-10-12
  * @author 公众号：苏渡苇 GitHub：https://github.com/iweidujiang
@@ -79,7 +80,9 @@ public final class InsightRedisProxies {
             return handler instanceof FactoryHandler
                     || handler instanceof ConnectionHandler
                     || handler instanceof NativeConnectionHandler
-                    || handler instanceof CommandsHandler;
+                    || handler instanceof CommandsHandler
+                    || handler instanceof ReactiveConnectionHandler
+                    || handler instanceof ReactiveCommandsHandler;
         }
         if (bean instanceof Advised) {
             Advised advised = (Advised) bean;
@@ -327,9 +330,8 @@ public final class InsightRedisProxies {
             try {
                 Object result = method.invoke(delegate, args);
                 String name = method.getName();
-                // Reactive 连接不包装（追踪范围仍为同步 / Lettuce 原生异步）
                 if (REACTIVE_FACTORY_METHODS.contains(name)) {
-                    return result;
+                    return wrapReactiveConnection(result, listener, properties, remote);
                 }
                 if (("getConnection".equals(name) || "getClusterConnection".equals(name))
                         && result instanceof RedisConnection) {
@@ -409,7 +411,7 @@ public final class InsightRedisProxies {
     }
 
     /**
-     * Lettuce StatefulConnection：包装 async/sync 命令视图；reactive 透传。
+     * Lettuce StatefulConnection：包装 async / sync / reactive 命令视图。
      */
     private static final class NativeConnectionHandler implements InvocationHandler {
         private final Object delegate;
@@ -438,7 +440,9 @@ public final class InsightRedisProxies {
                 if ("sync".equals(name) && method.getParameterCount() == 0) {
                     return wrapCommandsView(result, listener, properties, remote, false);
                 }
-                // reactive 视图不包装
+                if ("reactive".equals(name) && method.getParameterCount() == 0) {
+                    return wrapReactiveCommands(result, listener, properties, remote);
+                }
                 return result;
             } catch (InvocationTargetException e) {
                 throw e.getCause() != null ? e.getCause() : e;
@@ -506,6 +510,164 @@ public final class InsightRedisProxies {
                 }
             });
         }
+    }
+
+    /**
+     * 包装 Spring Data 响应式连接。命令接口再包一层，真正的命令在订阅时计时。
+     *
+     * @param connection 原始响应式连接
+     * @param listener   上报
+     * @param properties 配置
+     * @param remote     对端
+     * @return 包装后的连接；无法代理时原样返回
+     */
+    private static Object wrapReactiveConnection(Object connection,
+                                                 SpanReportingListener listener,
+                                                 InsightBoot2Properties properties,
+                                                 String remote) {
+        if (connection == null || isInsightWrapped(connection)) {
+            return connection;
+        }
+        Class<?>[] ifaces = ClassUtils.getAllInterfaces(connection);
+        if (ifaces.length == 0) {
+            return connection;
+        }
+        return Proxy.newProxyInstance(
+                connection.getClass().getClassLoader(),
+                ifaces,
+                new ReactiveConnectionHandler(connection, listener, properties, remote));
+    }
+
+    /**
+     * 包装响应式命令视图（Spring Data 的命令接口，或 Lettuce {@code reactive()}）。
+     *
+     * @param commands   原始命令视图
+     * @param listener   上报
+     * @param properties 配置
+     * @param remote     对端
+     * @return 包装后的视图；无法代理时原样返回
+     */
+    private static Object wrapReactiveCommands(Object commands,
+                                               SpanReportingListener listener,
+                                               InsightBoot2Properties properties,
+                                               String remote) {
+        if (commands == null || isInsightWrapped(commands)) {
+            return commands;
+        }
+        Class<?>[] ifaces = ClassUtils.getAllInterfaces(commands);
+        if (ifaces.length == 0) {
+            return commands;
+        }
+        return Proxy.newProxyInstance(
+                commands.getClass().getClassLoader(),
+                ifaces,
+                new ReactiveCommandsHandler(commands, listener, properties, remote));
+    }
+
+    /**
+     * 响应式连接：以 Commands 结尾的方法再包装；关闭类方法不记成命令。
+     */
+    private static final class ReactiveConnectionHandler implements InvocationHandler {
+        private final Object delegate;
+        private final SpanReportingListener listener;
+        private final InsightBoot2Properties properties;
+        private final String remote;
+
+        ReactiveConnectionHandler(Object delegate,
+                                  SpanReportingListener listener,
+                                  InsightBoot2Properties properties,
+                                  String remote) {
+            this.delegate = delegate;
+            this.listener = listener;
+            this.properties = properties;
+            this.remote = remote;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            String name = method.getName();
+            if ("equals".equals(name) && args != null && args.length == 1) {
+                return Boolean.valueOf(proxy == args[0]);
+            }
+            if ("hashCode".equals(name) && (args == null || args.length == 0)) {
+                return Integer.valueOf(System.identityHashCode(proxy));
+            }
+            if ("toString".equals(name) && (args == null || args.length == 0)) {
+                return "InsightRedisReactiveConnection";
+            }
+            try {
+                Object result = method.invoke(delegate, args);
+                if (result != null && name.endsWith("Commands")) {
+                    return wrapReactiveCommands(result, listener, properties, remote);
+                }
+                if (isReactiveLifecycle(name)) {
+                    return result;
+                }
+                String cmd = InsightRedisSupport.commandName(name);
+                String key = InsightRedisSupport.extractKey(args);
+                return InsightRedisSupport.traceReactiveResult(cmd, key, remote, properties, listener, result);
+            } catch (InvocationTargetException e) {
+                throw e.getCause() != null ? e.getCause() : e;
+            }
+        }
+    }
+
+    /**
+     * 响应式命令视图：返回 Mono / Flux 的方法从订阅记到结束；嵌套命令接口继续包装。
+     */
+    private static final class ReactiveCommandsHandler implements InvocationHandler {
+        private final Object delegate;
+        private final SpanReportingListener listener;
+        private final InsightBoot2Properties properties;
+        private final String remote;
+
+        ReactiveCommandsHandler(Object delegate,
+                                SpanReportingListener listener,
+                                InsightBoot2Properties properties,
+                                String remote) {
+            this.delegate = delegate;
+            this.listener = listener;
+            this.properties = properties;
+            this.remote = remote;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            String name = method.getName();
+            if ("equals".equals(name) && args != null && args.length == 1) {
+                return Boolean.valueOf(proxy == args[0]);
+            }
+            if ("hashCode".equals(name) && (args == null || args.length == 0)) {
+                return Integer.valueOf(System.identityHashCode(proxy));
+            }
+            if ("toString".equals(name) && (args == null || args.length == 0)) {
+                return "InsightRedisReactiveCommands";
+            }
+            try {
+                Object result = method.invoke(delegate, args);
+                if (result != null && name.endsWith("Commands")) {
+                    return wrapReactiveCommands(result, listener, properties, remote);
+                }
+                if (isReactiveLifecycle(name)) {
+                    return result;
+                }
+                String cmd = InsightRedisSupport.commandName(name);
+                String key = InsightRedisSupport.extractKey(args);
+                return InsightRedisSupport.traceReactiveResult(cmd, key, remote, properties, listener, result);
+            } catch (InvocationTargetException e) {
+                throw e.getCause() != null ? e.getCause() : e;
+            }
+        }
+    }
+
+    /**
+     * 连接开关，不当成业务命令。
+     *
+     * @param name 方法名
+     * @return true 表示不记 Span
+     */
+    private static boolean isReactiveLifecycle(String name) {
+        return "close".equals(name) || "closeLater".equals(name) || "isOpen".equals(name);
     }
 
     /**

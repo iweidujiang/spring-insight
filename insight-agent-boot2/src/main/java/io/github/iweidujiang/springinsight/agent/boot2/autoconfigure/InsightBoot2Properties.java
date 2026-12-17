@@ -75,13 +75,22 @@ public class InsightBoot2Properties {
     private long jdbcSlowThresholdMs = 500L;
     /**
      * 是否启用 Redis 出站 CLIENT Span（包装 RedisConnectionFactory；默认关）。
-     * 错误始终上报；成功仅当耗时 ≥ {@link #redisSlowThresholdMs}（阈值为 0 时成功也全报）。
+     * 同步命令和响应式命令共用。错误始终上报；成功仅当耗时 ≥ {@link #redisSlowThresholdMs}（阈值为 0 时成功也全报）。
      */
     private boolean redisTracingEnabled = false;
     /**
      * Redis 慢命令阈值（毫秒）。成功且耗时低于阈值时不上报；{@code <=0} 表示成功也上报。
      */
     private long redisSlowThresholdMs = 500L;
+    /**
+     * 是否记录文档库访问（默认关）。同步和响应式共用。
+     * 错误始终上报；成功仅当耗时 ≥ {@link #mongoSlowThresholdMs}。不记录文档内容。
+     */
+    private boolean mongoTracingEnabled = false;
+    /**
+     * 文档库慢查询阈值（毫秒）。成功且低于阈值时不上报；{@code <=0} 表示成功也上报。
+     */
+    private long mongoSlowThresholdMs = 500L;
     /**
      * 是否启用 RabbitMQ 生产/消费追踪（默认关）。
      * 生产错误始终上报，成功受 {@link #rabbitSlowThresholdMs} 约束；消费为入口语义始终尝试上报。
@@ -286,6 +295,34 @@ public class InsightBoot2Properties {
      */
     public void setRedisSlowThresholdMs(long redisSlowThresholdMs) {
         this.redisSlowThresholdMs = redisSlowThresholdMs;
+    }
+
+    /**
+     * @return 是否记录文档库访问
+     */
+    public boolean isMongoTracingEnabled() {
+        return mongoTracingEnabled;
+    }
+
+    /**
+     * @param mongoTracingEnabled 是否记录文档库访问
+     */
+    public void setMongoTracingEnabled(boolean mongoTracingEnabled) {
+        this.mongoTracingEnabled = mongoTracingEnabled;
+    }
+
+    /**
+     * @return 文档库慢查询阈值（毫秒）
+     */
+    public long getMongoSlowThresholdMs() {
+        return mongoSlowThresholdMs;
+    }
+
+    /**
+     * @param mongoSlowThresholdMs 慢查询阈值；{@code <=0} 表示成功也上报
+     */
+    public void setMongoSlowThresholdMs(long mongoSlowThresholdMs) {
+        this.mongoSlowThresholdMs = mongoSlowThresholdMs;
     }
 
     /**

@@ -116,14 +116,28 @@
     {
       "name": "spring.insight.redis-tracing-enabled",
       "type": "java.lang.Boolean",
-      "description": "是否启用 Redis CLIENT Span（包装 RedisConnectionFactory）。默认 false。错误始终上报；成功仅当耗时 ≥ redis-slow-threshold-ms。覆盖 RedisTemplate 等同步用法；不含 Reactive。",
+      "description": "是否启用 Redis CLIENT Span（包装 RedisConnectionFactory）。默认 false。错误始终上报；成功仅当耗时 ≥ redis-slow-threshold-ms。同步命令和响应式命令共用这个开关。",
       "defaultValue": false,
       "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
     },
     {
       "name": "spring.insight.redis-slow-threshold-ms",
       "type": "java.lang.Long",
-      "description": "Redis 慢命令阈值（毫秒）。成功且低于阈值不上报；<=0 表示成功也全报。默认 500。",
+      "description": "Redis 慢命令阈值（毫秒）。成功且低于阈值不上报；<=0 表示成功也全报。默认 500。同步和响应式命令共用。",
+      "defaultValue": 500,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.mongo-tracing-enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否记录文档库访问。默认关。同步和响应式共用。出错总会留下；成功可以按慢查询时间过滤。不记录文档内容。",
+      "defaultValue": false,
+      "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
+    },
+    {
+      "name": "spring.insight.mongo-slow-threshold-ms",
+      "type": "java.lang.Long",
+      "description": "文档库慢查询阈值（毫秒）。成功且低于阈值不上报；<=0 表示成功也上报。默认 500。",
       "defaultValue": 500,
       "sourceType": "io.github.iweidujiang.springinsight.agent.boot2.autoconfigure.InsightBoot2Properties"
     },

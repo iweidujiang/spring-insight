@@ -25,6 +25,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -33,7 +34,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * RedisConnectionFactory / JedisPool 代理：同步命令上报；Reactive 透传；Lettuce 异步 CompletionStage 延后结束。
+ * RedisConnectionFactory / JedisPool 代理：同步命令上报；响应式连接也包装；Lettuce 异步 CompletionStage 延后结束。
  *
  * @since 2026-10-12
  * @author 公众号：苏渡苇 GitHub：https://github.com/iweidujiang
@@ -96,10 +97,10 @@ class InsightRedisProxiesTest {
     }
 
     /**
-     * Lettuce 同步路径：工厂同时实现 Reactive 接口时，同步 get 仍上报；Reactive 连接原样透传。
+     * Lettuce 同步路径：工厂同时实现 Reactive 接口时，同步 get 仍上报；响应式连接被包装。
      */
     @Test
-    void lettuceSyncApi_reportsClientSpan_andReactivePassthrough() {
+    void lettuceSyncApi_reportsClientSpan_andWrapsReactiveConnection() {
         LettuceLikeFactory rawFactory = mock(LettuceLikeFactory.class);
         RedisConnection rawConn = mock(RedisConnection.class);
         ReactiveRedisConnection reactiveConn = mock(ReactiveRedisConnection.class);
@@ -112,8 +113,9 @@ class InsightRedisProxiesTest {
         assertTrue(wrappedFactory instanceof RedisConnectionFactory);
         assertTrue(wrappedFactory instanceof ReactiveRedisConnectionFactory);
 
-        assertSame(reactiveConn,
-                ((ReactiveRedisConnectionFactory) wrappedFactory).getReactiveConnection());
+        Object reactive = ((ReactiveRedisConnectionFactory) wrappedFactory).getReactiveConnection();
+        assertNotSame(reactiveConn, reactive);
+        assertTrue(Proxy.isProxyClass(reactive.getClass()));
 
         RedisConnection wrapped = ((RedisConnectionFactory) wrappedFactory).getConnection();
         assertEquals("ok", new String(wrapped.get("cache:1".getBytes())));

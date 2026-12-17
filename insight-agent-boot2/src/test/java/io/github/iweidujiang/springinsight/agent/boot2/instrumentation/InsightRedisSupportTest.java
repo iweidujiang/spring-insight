@@ -20,6 +20,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 
+import reactor.core.publisher.Mono;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -146,6 +151,43 @@ class InsightRedisSupportTest {
         verify(listener).reportSpan(captor.capture());
         assertEquals("REDIS GET", captor.getValue().getOperationName());
         assertEquals(1, TraceContext.getStackDepth());
+    }
+
+    @Test
+    void extractKey_readsByteBufferWithoutConsumingIt() {
+        ByteBuffer key = ByteBuffer.wrap("user:1".getBytes(StandardCharsets.UTF_8));
+        int position = key.position();
+        assertEquals("user:1", InsightRedisSupport.extractKey(new Object[]{key}));
+        assertEquals(position, key.position());
+    }
+
+    @Test
+    void reactiveMono_reportsOnSubscribe() {
+        properties.setRedisSlowThresholdMs(0L);
+        TraceContext.startSpan("HTTP GET /cache");
+        @SuppressWarnings("unchecked")
+        Mono<String> mono = (Mono<String>) InsightRedisSupport.traceReactiveResult(
+                "GET", "user:1", "redis", properties, listener, Mono.just("ok"));
+        assertEquals("ok", mono.block());
+
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        assertEquals("REDIS GET", captor.getValue().getOperationName());
+        assertEquals("user:1", captor.getValue().getTags().get("redis.key"));
+    }
+
+    @Test
+    void reactiveMono_errorAlwaysReports() {
+        TraceContext.startSpan("HTTP GET /cache");
+        @SuppressWarnings("unchecked")
+        Mono<String> mono = (Mono<String>) InsightRedisSupport.traceReactiveResult(
+                "GET", "user:1", "redis", properties, listener, Mono.error(new RuntimeException("boom")));
+        RuntimeException error = assertThrows(RuntimeException.class, () -> mono.block());
+        assertEquals("boom", error.getMessage());
+
+        ArgumentCaptor<TraceSpan> captor = ArgumentCaptor.forClass(TraceSpan.class);
+        verify(listener).reportSpan(captor.capture());
+        assertEquals("REDIS_ERROR", captor.getValue().getErrorCode());
     }
 
     /** 反射用假工厂：提供 getHostName / getPort */
