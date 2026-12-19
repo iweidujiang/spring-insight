@@ -744,6 +744,79 @@ export class ApiService {
     }
   }
 
+  /** 文档库追踪汇总（数据库页）：KPI / 按集合和动作 */
+  static async getMongoSummary(
+    hours: HoursOrWindow = 24,
+    service?: string,
+    env?: string | null
+  ): Promise<{
+    hours: number
+    serviceName: string
+    kpis: {
+      spanCount: number
+      errorCount: number
+      slowCount: number
+      avgMs: number
+      p95Ms: number
+      maxMs: number
+    }
+    byCollection: Array<{
+      collection: string
+      operation: string
+      remoteService: string
+      callCount: number
+      errorCount: number
+      slowCount: number
+      avgMs: number
+      p95Ms: number
+      maxMs: number
+      sampleTraceId: string
+      sampleSpanId: string
+      sampleServiceName: string
+    }>
+    aggregated?: boolean
+  }> {
+    const w = asObservationWindow(hours, 24)
+    const qs = new URLSearchParams()
+    appendWindowParams(qs, w, 24)
+    appendEnvParam(qs, env)
+    if (service && service.trim()) qs.set('service', service.trim())
+    const raw = await request<any>(`/mongo/summary?${qs.toString()}`)
+    const k = raw?.kpis ?? {}
+    const mapRow = (row: any) => ({
+      collection: String(row.collection ?? ''),
+      operation: String(row.operation ?? ''),
+      remoteService: String(row.remoteService ?? row.remote_service ?? ''),
+      callCount: Number(row.callCount ?? row.call_count ?? 0),
+      errorCount: Number(row.errorCount ?? row.error_count ?? 0),
+      slowCount: Number(row.slowCount ?? row.slow_count ?? 0),
+      avgMs: Number(row.avgMs ?? row.avg_ms ?? 0),
+      p95Ms: Number(row.p95Ms ?? row.p95_ms ?? 0),
+      maxMs: Number(row.maxMs ?? row.max_ms ?? 0),
+      sampleTraceId: String(row.sampleTraceId ?? row.sample_trace_id ?? ''),
+      sampleSpanId: String(row.sampleSpanId ?? row.sample_span_id ?? ''),
+      sampleServiceName: String(row.sampleServiceName ?? row.sample_service_name ?? '')
+    })
+    return {
+      hours: Number(raw?.hours ?? (w.kind === 'rolling' ? w.hours : -1)),
+      serviceName: String(raw?.serviceName ?? service ?? ''),
+      kpis: {
+        spanCount: Number(k.spanCount ?? k.span_count ?? 0),
+        errorCount: Number(k.errorCount ?? k.error_count ?? 0),
+        slowCount: Number(k.slowCount ?? k.slow_count ?? 0),
+        avgMs: Number(k.avgMs ?? k.avg_ms ?? 0),
+        p95Ms: Number(k.p95Ms ?? k.p95_ms ?? 0),
+        maxMs: Number(k.maxMs ?? k.max_ms ?? 0)
+      },
+      byCollection: Array.isArray(raw?.byCollection)
+        ? raw.byCollection.map(mapRow)
+        : Array.isArray(raw?.by_collection)
+          ? raw.by_collection.map(mapRow)
+          : [],
+      aggregated: raw?.aggregated === true
+    }
+  }
+
   /** Redis 追踪汇总（缓存页）：KPI / 按实例 / 按命令 / 最近 Span */
   static async getRedisSummary(
     hours: HoursOrWindow = 24,

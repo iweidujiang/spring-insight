@@ -140,6 +140,19 @@ public interface SpanStore {
                         @Nullable Consumer<JdbcSpanSlice> consumer);
 
     /**
+     * 只扫文档库调用，逐条交给 {@code consumer}。不复制整表快照。
+     *
+     * @param fromInclusiveMs 起始（含）；{@code <=0} 不限
+     * @param toExclusiveMs   结束（不含）；{@code <=0} 不限
+     * @param service         执行文档库操作的服务；空白表示不限
+     * @param env             环境名；空白表示不限
+     * @param consumer        每条文档库调用一次；为空则忽略
+     */
+    void visitMongoSpans(long fromInclusiveMs, long toExclusiveMs,
+                         @Nullable String service, @Nullable String env,
+                         @Nullable Consumer<MongoSpanSlice> consumer);
+
+    /**
      * 只扫 Redis 调用，逐条交给 {@code consumer}。不复制整表快照。
      *
      * @param fromInclusiveMs 起始（含）；{@code <=0} 不限

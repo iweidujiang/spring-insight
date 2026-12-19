@@ -318,6 +318,86 @@ class TraceListFilterTest {
     }
 
     @Test
+    void mongoSummary_aggregatesByCollectionAndOperation() {
+        long now = System.currentTimeMillis();
+        TraceSpan jdbc = span("provider", "t-jdbc", "DB SELECT", true, now - 2_000, 20);
+        jdbc.setComponent("JDBC");
+        jdbc.setTags(Map.of("db.sql", "SELECT 1"));
+
+        TraceSpan find = span("sca-user", "t-mongo-find", "MONGODB find sca_demo_notes", true, now - 1_000, 40);
+        find.setComponent("MONGODB");
+        find.setRemoteService("sca-demo-mongo:27017");
+        find.setTags(Map.of("db.collection", "sca_demo_notes", "db.operation", "find"));
+
+        TraceSpan insert = span("sca-user", "t-mongo-insert", "MONGODB insertOne sca_demo_notes", true, now - 800, 90);
+        insert.setComponent("MONGODB");
+        insert.setRemoteService("sca-demo-mongo:27017");
+        insert.setTags(Map.of(
+                "db.collection", "sca_demo_notes",
+                "db.operation", "insertOne",
+                "db.slow", "true"));
+
+        TraceSpan err = span("sca-user", "t-mongo-err", "MONGODB find sca_demo_notes", false, now - 400, 15);
+        err.setComponent("MONGODB");
+        err.setRemoteService("sca-demo-mongo:27017");
+        err.setTags(Map.of("db.collection", "sca_demo_notes", "db.operation", "find"));
+
+        TraceSpanPersistenceService persistence = persistence(jdbc, find, insert, err);
+        Map<String, Object> all = persistence.getMongoSummary(QueryWindow.ofHours(24), null, null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(3, ((Number) kpis.get("spanCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("errorCount")).intValue());
+        assertEquals(1, ((Number) kpis.get("slowCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byCollection = (List<Map<String, Object>>) all.get("byCollection");
+        assertEquals(2, byCollection.size());
+        assertTrue(byCollection.stream().anyMatch(row ->
+                "sca_demo_notes".equals(row.get("collection"))
+                        && "find".equals(row.get("operation"))
+                        && ((Number) row.get("callCount")).intValue() == 2
+                        && ((Number) row.get("errorCount")).intValue() == 1));
+        assertTrue(byCollection.stream().anyMatch(row ->
+                "insertOne".equals(row.get("operation"))
+                        && ((Number) row.get("slowCount")).intValue() == 1));
+
+        Map<String, Object> jdbcOnly = persistence.getJdbcSummary(24, null, 10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> jdbcKpis = (Map<String, Object>) jdbcOnly.get("kpis");
+        assertEquals(1, ((Number) jdbcKpis.get("spanCount")).intValue());
+    }
+
+    @Test
+    void mongoSummary_overBudgetStillAggregatesByCollection() {
+        long now = System.currentTimeMillis();
+        TraceSpan http = span("sca-user", "t-http", "GET /user/mongo", true, now - 2_000, 30);
+        http.setComponent("Servlet");
+
+        TraceSpan find = span("sca-user", "t-mongo-find", "MONGODB find notes", true, now - 1_000, 40);
+        find.setComponent("MONGODB");
+        find.setRemoteService("mongo:27017");
+        find.setTags(Map.of("db.collection", "notes", "db.operation", "find"));
+
+        InsightServerStorageProperties storage = new InsightServerStorageProperties();
+        storage.setSnapshotQueryMaxSpans(1);
+        InMemorySpanStore store = new InMemorySpanStore(storage, "memory");
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, storage);
+        persistence.saveTraceSpans(List.of(http, find));
+
+        Map<String, Object> all = persistence.getMongoSummary(QueryWindow.ofHours(24), null, null);
+        assertEquals(Boolean.TRUE, all.get("aggregated"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(1, ((Number) kpis.get("spanCount")).intValue());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byCollection = (List<Map<String, Object>>) all.get("byCollection");
+        assertEquals(1, byCollection.size());
+        assertEquals("notes", byCollection.get(0).get("collection"));
+        assertEquals("find", byCollection.get(0).get("operation"));
+    }
+
+    @Test
     void redisSummary_aggregatesByRemoteAndRecent() {
         long now = System.currentTimeMillis();
         TraceSpan http = span("order", "t-http", "GET /order/1", true, now - 2_000, 40);

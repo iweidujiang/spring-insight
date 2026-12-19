@@ -16,7 +16,7 @@
 
     <p class="si-jdbc-hint">
       <el-icon class="me-1"><InfoFilled /></el-icon>
-      仅统计 <code>component=JDBC</code> · {{ formatWindowLabel(observationWindow) }}
+      统计 SQL 与文档库 · {{ formatWindowLabel(observationWindow) }}
       <template v-if="selectedService"> · 服务 {{ selectedService }}</template>
     </p>
 
@@ -27,11 +27,11 @@
       <el-button link type="primary" size="small" class="ms-1" @click="clearFingerprintFocus">清除</el-button>
     </SiAlert>
 
-    <SiLoading v-if="loading" text="正在加载 JDBC 汇总…" />
+    <SiLoading v-if="loading" text="正在加载数据库汇总…" />
 
     <template v-else-if="summary">
-      <SiAlert v-if="summary.aggregated" tone="info" class="si-jdbc__alert">
-        调用记录太多，这一页按语句指纹和库实例汇总，没有把全部调用装进来。次数、错误和耗时仍可用；下面的样例只保留一部分。
+      <SiAlert v-if="summary.aggregated || mongoSummary?.aggregated" tone="info" class="si-jdbc__alert">
+        调用记录太多，这一页按语句指纹、库实例和文档库集合汇总，没有把全部调用装进来。次数、错误和耗时仍可用；下面的样例只保留一部分。
       </SiAlert>
       <section class="si-jdbc-kpis" aria-label="关键指标">
         <div class="si-jdbc-kpi">
@@ -166,6 +166,66 @@
           </SiDataTable>
         </SiSection>
       </template>
+
+      <SiSection
+        title="文档库"
+        icon="Coin"
+        :count="sortedMongoRows.length"
+        label="按集合和动作聚合"
+      >
+        <SiEmpty v-if="!mongoSummary || mongoSummary.kpis.spanCount === 0" :icon="Coin">
+          <p class="si-jdbc-empty__text">{{ emptyInRangeShort(hours, '文档库调用') }}</p>
+          <p class="si-jdbc-empty__hint">
+            请确认业务已打开文档库追踪（默认关闭）并上报到监测中心。没有文档库驱动时不会采集。
+          </p>
+        </SiEmpty>
+        <template v-else>
+          <div class="si-jdbc-mongo-sort" role="group" aria-label="文档库排序">
+            <span>排序</span>
+            <el-button
+              size="small"
+              :type="mongoSort === 'callCount' ? 'primary' : 'default'"
+              plain
+              @click="mongoSort = 'callCount'"
+            >
+              次数
+            </el-button>
+            <el-button
+              size="small"
+              :type="mongoSort === 'errorCount' ? 'primary' : 'default'"
+              plain
+              @click="mongoSort = 'errorCount'"
+            >
+              错误
+            </el-button>
+            <el-button
+              size="small"
+              :type="mongoSort === 'avgMs' ? 'primary' : 'default'"
+              plain
+              @click="mongoSort = 'avgMs'"
+            >
+              平均耗时
+            </el-button>
+          </div>
+          <SiDataTable
+            :rows="sortedMongoRows"
+            :columns="mongoColumns"
+            :row-key="mongoKey"
+          >
+            <template #cell-action="{ row }">
+              <el-button
+                type="primary"
+                plain
+                size="small"
+                :disabled="!row.sampleTraceId"
+                @click.stop="goTrace(row.sampleTraceId, row.sampleSpanId)"
+              >
+                样例链路
+              </el-button>
+            </template>
+          </SiDataTable>
+        </template>
+      </SiSection>
     </template>
   </div>
 </template>
@@ -212,11 +272,16 @@ const services = ref<string[]>([])
 const loading = ref(true)
 const loadError = ref('')
 type JdbcSummary = Awaited<ReturnType<typeof ApiService.getJdbcSummary>>
+type MongoSummary = Awaited<ReturnType<typeof ApiService.getMongoSummary>>
 type RemoteRow = JdbcSummary['byRemote'][number]
 type FingerprintRow = JdbcSummary['byFingerprint'][number]
 type RecentRow = JdbcSummary['recent'][number]
+type MongoRow = MongoSummary['byCollection'][number]
+type MongoSort = 'callCount' | 'errorCount' | 'avgMs'
 
 const summary = ref<JdbcSummary | null>(null)
+const mongoSummary = ref<MongoSummary | null>(null)
+const mongoSort = ref<MongoSort>('callCount')
 /** 从链路「同类 SQL」或 URL 带入的指纹聚焦 */
 const focusFingerprint = ref('')
 
@@ -238,6 +303,13 @@ const displayedRecent = computed(() => {
   const fp = focusFingerprint.value
   if (!fp) return rows
   return rows.filter((r) => normalizeSqlFingerprint(r.sql) === fp)
+})
+
+const sortedMongoRows = computed(() => {
+  const rows = [...(mongoSummary.value?.byCollection || [])]
+  const key = mongoSort.value
+  rows.sort((left, right) => Number(right[key]) - Number(left[key]))
+  return rows
 })
 
 const remoteColumns: SiColumn<RemoteRow>[] = [
@@ -317,6 +389,41 @@ const recentColumns: SiColumn<RecentRow>[] = [
   { key: 'action', label: '', stopRowClick: true }
 ]
 
+const mongoColumns: SiColumn<MongoRow>[] = [
+  {
+    key: 'collection',
+    label: '集合',
+    truncate: true,
+    title: (row) => row.collection || undefined,
+    value: (row) => row.collection || '—'
+  },
+  { key: 'operation', label: '动作', value: (row) => row.operation || '—' },
+  {
+    key: 'remoteService',
+    label: '实例',
+    truncate: true,
+    title: (row) => row.remoteService || undefined,
+    value: (row) => row.remoteService || '—'
+  },
+  { key: 'callCount', label: '次数', numeric: true },
+  {
+    key: 'errorCount',
+    label: '错误',
+    numeric: true,
+    cellClass: (row) => (row.errorCount > 0 ? 'si-jdbc-cell--danger' : undefined)
+  },
+  {
+    key: 'slowCount',
+    label: '慢',
+    numeric: true,
+    cellClass: (row) => (row.slowCount > 0 ? 'si-jdbc-cell--warning' : undefined)
+  },
+  { key: 'avgMs', label: '平均', numeric: true, value: (row) => formatDuration(row.avgMs) },
+  { key: 'p95Ms', label: 'p95', numeric: true, value: (row) => formatDuration(row.p95Ms) },
+  { key: 'maxMs', label: '最大', numeric: true, value: (row) => formatDuration(row.maxMs) },
+  { key: 'action', label: '', stopRowClick: true }
+]
+
 const shortId = (id: string) => {
   const s = String(id || '')
   return s.length > 12 ? `${s.slice(0, 8)}…` : s || '—'
@@ -367,6 +474,9 @@ const recentKey = (row: RecentRow, index: number) => `${row.spanId || row.traceI
 const fingerprintKey = (row: FingerprintRow, index: number) =>
   `${row.fingerprint}-${row.remoteService}-${index}`
 
+const mongoKey = (row: MongoRow, index: number) =>
+  `${row.collection}-${row.operation}-${row.remoteService}-${index}`
+
 const fingerprintRowClass = (row: FingerprintRow) =>
   focusFingerprint.value && row.fingerprint === focusFingerprint.value
     ? 'si-jdbc-row--focus'
@@ -413,14 +523,17 @@ const load = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    summary.value = await ApiService.getJdbcSummary(
-      observationWindow.value,
-      selectedService.value || undefined,
-      50,
-      resolveEnv(route.query)
-    )
+    const env = resolveEnv(route.query)
+    const service = selectedService.value || undefined
+    const [jdbc, mongo] = await Promise.all([
+      ApiService.getJdbcSummary(observationWindow.value, service, 50, env),
+      ApiService.getMongoSummary(observationWindow.value, service, env)
+    ])
+    summary.value = jdbc
+    mongoSummary.value = mongo
   } catch {
     summary.value = null
+    mongoSummary.value = null
     loadError.value = loadFailedMessage('数据库页')
   } finally {
     loading.value = false
@@ -518,6 +631,16 @@ watch(
 }
 
 .si-jdbc-fp-hint {
+  margin: 0 0 0.65rem;
+  font-size: 0.8rem;
+  color: var(--si-muted, #6b7f76);
+}
+
+.si-jdbc-mongo-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
   margin: 0 0 0.65rem;
   font-size: 0.8rem;
   color: var(--si-muted, #6b7f76);

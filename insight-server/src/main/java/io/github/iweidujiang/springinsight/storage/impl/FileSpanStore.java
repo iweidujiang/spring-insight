@@ -6,6 +6,7 @@ import io.github.iweidujiang.springinsight.agent.model.TraceSpan;
 import io.github.iweidujiang.springinsight.server.config.InsightServerStorageProperties;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.MongoSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceOpSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
@@ -114,6 +115,15 @@ public class FileSpanStore implements SpanStore {
     public void visitJdbcSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
                                Consumer<JdbcSpanSlice> consumer) {
         memory.visitJdbcSpans(fromInclusiveMs, toExclusiveMs, service, env, consumer);
+    }
+
+    /**
+     * 文档库汇总走内存副本，与 JDBC 同一套筛选。
+     */
+    @Override
+    public void visitMongoSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                                Consumer<MongoSpanSlice> consumer) {
+        memory.visitMongoSpans(fromInclusiveMs, toExclusiveMs, service, env, consumer);
     }
 
     @Override

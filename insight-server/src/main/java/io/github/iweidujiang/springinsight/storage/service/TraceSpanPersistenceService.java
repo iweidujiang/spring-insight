@@ -9,6 +9,7 @@ import io.github.iweidujiang.springinsight.storage.SqlFingerprintNormalizer;
 import io.github.iweidujiang.springinsight.storage.impl.TraceSummaryCalculator;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.MongoSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceOpSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
@@ -572,6 +573,99 @@ public class TraceSpanPersistenceService {
     }
 
     /**
+     * 文档库追踪汇总（数据库页）：按集合和动作聚合，与 SQL 指纹分开。
+     * 明细超过全量查询上限时只扫文档库调用，并标明 {@code aggregated=true}。
+     *
+     * @param window      观测窗
+     * @param serviceName 可选服务
+     * @param env         环境名；空白表示不限
+     * @return hours / from / to / kpis / byCollection
+     */
+    public Map<String, Object> getMongoSummary(QueryWindow window, String serviceName, String env) {
+        QueryWindow w = window != null ? window : QueryWindow.ofHours(24);
+        String svc = serviceName != null ? serviceName.trim() : "";
+        String wanted = SpanEnv.normalize(env);
+        MongoRollup rollup = new MongoRollup();
+        boolean aggregated = isOverSnapshotBudget();
+        if (aggregated) {
+            spanStore.visitMongoSpans(w.fromInclusiveMs(), w.toExclusiveMs(), svc, wanted, rollup::add);
+        } else {
+            for (TraceSpan s : heavySnapshot()) {
+                if (s == null || !isMongoComponent(s)) {
+                    continue;
+                }
+                if (!SpanEnv.matches(s, wanted)) {
+                    continue;
+                }
+                if (!w.contains(n(s.getStartTime()))) {
+                    continue;
+                }
+                if (!svc.isEmpty() && (s.getServiceName() == null || !svc.equals(s.getServiceName()))) {
+                    continue;
+                }
+                rollup.add(mongoSliceOf(s));
+            }
+        }
+        Map<String, Object> body = rollup.toBody(w, svc);
+        if (aggregated) {
+            body.put("aggregated", true);
+        }
+        return body;
+    }
+
+    /**
+     * 把一条文档库 Span 收成汇总行。
+     *
+     * @param span 文档库 Span
+     * @return 汇总用的一行
+     */
+    private static MongoSpanSlice mongoSliceOf(TraceSpan span) {
+        long dur = n(span.getDurationMs());
+        if (dur <= 0 && span.getEndTime() != null) {
+            dur = Math.max(0L, n(span.getEndTime()) - n(span.getStartTime()));
+        }
+        return new MongoSpanSlice(
+                span.getTraceId(),
+                span.getSpanId(),
+                span.getServiceName(),
+                span.getOperationName(),
+                span.getRemoteService(),
+                n(span.getStartTime()),
+                Math.max(0L, dur),
+                isError(span),
+                isMongoSlow(span),
+                span.getSuccess(),
+                span.getStatusCode(),
+                span.getErrorCode(),
+                tagValue(span, "db.collection"),
+                mongoOperationOf(span));
+    }
+
+    /**
+     * 文档库动作：优先用上报的 {@code db.operation}，否则从操作名里取。
+     *
+     * @param span 文档库 Span
+     * @return 动作名；认不出时为空串
+     */
+    private static String mongoOperationOf(TraceSpan span) {
+        String tagged = tagValue(span, "db.operation");
+        if (tagged != null && !tagged.isBlank()) {
+            return tagged.trim();
+        }
+        String op = span.getOperationName();
+        if (op == null) {
+            return "";
+        }
+        String trimmed = op.trim();
+        if (trimmed.regionMatches(true, 0, "MONGODB ", 0, 8)) {
+            String rest = trimmed.substring(8).trim();
+            int space = rest.indexOf(' ');
+            return space < 0 ? rest : rest.substring(0, space);
+        }
+        return trimmed;
+    }
+
+    /**
      * 把一条 JDBC Span 收成汇总行。耗时与慢查询标记与原先逐条扫描一致。
      *
      * @param span JDBC Span
@@ -793,6 +887,142 @@ public class TraceSpanPersistenceService {
             body.put("byRemote", byRemote);
             body.put("byFingerprint", byFingerprint);
             body.put("recent", recentRows);
+            return body;
+        }
+    }
+
+    /**
+     * 数据库页文档库累加器。按集合和动作汇总，最多保留 50 行。
+     */
+    private static final class MongoRollup {
+        private final List<Long> durations = new ArrayList<>();
+        private long errorCount;
+        private long slowCount;
+        private final Map<String, List<Long>> groupDurations = new HashMap<>();
+        private final Map<String, long[]> groupErrSlow = new HashMap<>();
+        private final Map<String, MongoSpanSlice> groupSample = new HashMap<>();
+        private final Map<String, String> groupCollection = new HashMap<>();
+        private final Map<String, String> groupOperation = new HashMap<>();
+        private final Map<String, String> groupRemote = new HashMap<>();
+
+        /**
+         * 计入一条文档库调用。
+         *
+         * @param slice 汇总行；空则忽略
+         */
+        private void add(MongoSpanSlice slice) {
+            if (slice == null) {
+                return;
+            }
+            long dur = Math.max(0L, slice.durationMs());
+            durations.add(dur);
+            if (slice.error()) {
+                errorCount++;
+            }
+            if (slice.slow()) {
+                slowCount++;
+            }
+            String collection = slice.collection();
+            if (collection == null || collection.isBlank()) {
+                collection = "(unknown)";
+            } else {
+                collection = collection.trim();
+            }
+            String operation = slice.operation();
+            if (operation == null || operation.isBlank()) {
+                operation = "(unknown)";
+            } else {
+                operation = operation.trim();
+            }
+            String remote = slice.remoteService();
+            if (remote == null || remote.isBlank()) {
+                remote = "(unknown)";
+            }
+            String key = collection + "\0" + operation + "\0" + remote;
+            groupDurations.computeIfAbsent(key, ignored -> new ArrayList<>()).add(dur);
+            long[] errSlow = groupErrSlow.computeIfAbsent(key, ignored -> new long[]{0L, 0L});
+            if (slice.error()) {
+                errSlow[0]++;
+            }
+            if (slice.slow()) {
+                errSlow[1]++;
+            }
+            groupSample.putIfAbsent(key, slice);
+            groupCollection.putIfAbsent(key, collection);
+            groupOperation.putIfAbsent(key, operation);
+            groupRemote.putIfAbsent(key, remote);
+        }
+
+        /**
+         * @param window 观测窗
+         * @param serviceName 服务筛选，可为空
+         * @return 与数据库页文档库区块约定的响应
+         */
+        private Map<String, Object> toBody(QueryWindow window, String serviceName) {
+            Map<String, Object> kpis = new LinkedHashMap<>();
+            kpis.put("spanCount", durations.size());
+            kpis.put("errorCount", errorCount);
+            kpis.put("slowCount", slowCount);
+            if (durations.isEmpty()) {
+                kpis.put("avgMs", 0.0);
+                kpis.put("p95Ms", 0L);
+                kpis.put("maxMs", 0L);
+            } else {
+                List<Long> sorted = new ArrayList<>(durations);
+                sorted.sort(Long::compareTo);
+                long sum = 0L;
+                for (Long duration : sorted) {
+                    sum += duration;
+                }
+                kpis.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
+                kpis.put("p95Ms", percentile(sorted, 0.95));
+                kpis.put("maxMs", sorted.get(sorted.size() - 1));
+            }
+
+            List<Map<String, Object>> byCollection = new ArrayList<>();
+            for (Map.Entry<String, List<Long>> entry : groupDurations.entrySet()) {
+                String key = entry.getKey();
+                List<Long> values = entry.getValue();
+                if (values == null || values.isEmpty()) {
+                    continue;
+                }
+                List<Long> sorted = new ArrayList<>(values);
+                sorted.sort(Long::compareTo);
+                long sum = 0L;
+                for (Long duration : sorted) {
+                    sum += duration;
+                }
+                long[] errSlow = groupErrSlow.getOrDefault(key, new long[]{0L, 0L});
+                MongoSpanSlice sample = groupSample.get(key);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("collection", groupCollection.getOrDefault(key, ""));
+                row.put("operation", groupOperation.getOrDefault(key, ""));
+                row.put("remoteService", groupRemote.getOrDefault(key, ""));
+                row.put("callCount", (long) sorted.size());
+                row.put("errorCount", errSlow[0]);
+                row.put("slowCount", errSlow[1]);
+                row.put("avgMs", Math.round((sum / (double) sorted.size()) * 100.0) / 100.0);
+                row.put("p95Ms", percentile(sorted, 0.95));
+                row.put("maxMs", sorted.get(sorted.size() - 1));
+                if (sample != null) {
+                    row.put("sampleTraceId", sample.traceId());
+                    row.put("sampleSpanId", sample.spanId());
+                    row.put("sampleServiceName", sample.serviceName());
+                }
+                byCollection.add(row);
+            }
+            byCollection.sort((left, right) -> Long.compare(
+                    ((Number) right.get("callCount")).longValue(),
+                    ((Number) left.get("callCount")).longValue()));
+            if (byCollection.size() > 50) {
+                byCollection = new ArrayList<>(byCollection.subList(0, 50));
+            }
+
+            Map<String, Object> body = new LinkedHashMap<>();
+            putWindowEcho(body, window);
+            body.put("serviceName", serviceName);
+            body.put("kpis", kpis);
+            body.put("byCollection", byCollection);
             return body;
         }
     }
@@ -2822,6 +3052,16 @@ public class TraceSpanPersistenceService {
     }
 
     /**
+     * 文档库 CLIENT Span（数据库页 / 汇总用）。
+     *
+     * @param s Span
+     * @return {@code component} 是否为 MONGODB（忽略大小写）
+     */
+    static boolean isMongoComponent(TraceSpan s) {
+        return s != null && isMongoComponentName(s.getComponent());
+    }
+
+    /**
      * Redis CLIENT Span（缓存页 / 汇总用）。
      *
      * @param s Span
@@ -2920,6 +3160,10 @@ public class TraceSpanPersistenceService {
     }
 
     private static boolean isJdbcSlow(TraceSpan s) {
+        return "true".equalsIgnoreCase(tagValue(s, "db.slow"));
+    }
+
+    private static boolean isMongoSlow(TraceSpan s) {
         return "true".equalsIgnoreCase(tagValue(s, "db.slow"));
     }
 

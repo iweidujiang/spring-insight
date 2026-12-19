@@ -5,6 +5,7 @@ import io.github.iweidujiang.springinsight.server.config.InsightServerStoragePro
 import io.github.iweidujiang.springinsight.storage.SpanEnv;
 import io.github.iweidujiang.springinsight.storage.spi.DependencyEdgeAggregate;
 import io.github.iweidujiang.springinsight.storage.spi.JdbcSpanSlice;
+import io.github.iweidujiang.springinsight.storage.spi.MongoSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.MessagingSpanSlice;
 import io.github.iweidujiang.springinsight.storage.spi.ServiceOpSlice;
 import io.github.iweidujiang.springinsight.storage.spi.RedisSpanSlice;
@@ -201,6 +202,69 @@ public class InMemorySpanStore implements SpanStore {
             return false;
         }
         return "JDBC".equalsIgnoreCase(span.getComponent().trim());
+    }
+
+    /**
+     * 在已有列表上挑出文档库调用，不另复制整表。
+     */
+    @Override
+    public void visitMongoSpans(long fromInclusiveMs, long toExclusiveMs, String service, String env,
+                                Consumer<MongoSpanSlice> consumer) {
+        if (consumer == null) {
+            return;
+        }
+        String filter = service == null ? "" : service.trim();
+        String wanted = SpanEnv.normalize(env);
+        synchronized (lock) {
+            for (TraceSpan span : spans) {
+                if (!isMongo(span)) {
+                    continue;
+                }
+                long start = n(span.getStartTime());
+                if (fromInclusiveMs > 0L && start < fromInclusiveMs) {
+                    continue;
+                }
+                if (toExclusiveMs > 0L && start >= toExclusiveMs) {
+                    continue;
+                }
+                if (!filter.isEmpty() && (span.getServiceName() == null || !filter.equals(span.getServiceName()))) {
+                    continue;
+                }
+                if (!SpanEnv.matches(span, wanted)) {
+                    continue;
+                }
+                Map<String, String> tags = span.getTags();
+                String collection = tags == null ? null : tags.get("db.collection");
+                String operation = tags == null ? null : tags.get("db.operation");
+                boolean slow = tags != null && "true".equalsIgnoreCase(tags.get("db.slow"));
+                consumer.accept(new MongoSpanSlice(
+                        span.getTraceId(),
+                        span.getSpanId(),
+                        span.getServiceName(),
+                        span.getOperationName(),
+                        span.getRemoteService(),
+                        start,
+                        ServiceAggregateCalculator.durationOf(span),
+                        ServiceAggregateCalculator.isError(span),
+                        slow,
+                        span.getSuccess(),
+                        span.getStatusCode(),
+                        span.getErrorCode(),
+                        collection,
+                        operation));
+            }
+        }
+    }
+
+    /**
+     * @param span 候选
+     * @return component 是否为文档库
+     */
+    private static boolean isMongo(TraceSpan span) {
+        if (span == null || span.getComponent() == null) {
+            return false;
+        }
+        return "MONGODB".equalsIgnoreCase(span.getComponent().trim());
     }
 
     /**

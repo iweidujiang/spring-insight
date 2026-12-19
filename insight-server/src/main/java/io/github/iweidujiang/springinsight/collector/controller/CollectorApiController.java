@@ -411,6 +411,30 @@ public class CollectorApiController {
     }
 
     /**
+     * 文档库追踪汇总（数据库页）：按集合和动作统计次数、错误和耗时。
+     *
+     * @param hours   时间窗小时
+     * @param service 可选业务服务名
+     * @return summary JSON
+     */
+    @GetMapping("/mongo/summary")
+    public ResponseEntity<?> getMongoSummary(
+            @RequestParam(value = "hours", defaultValue = "24") int hours,
+            @RequestParam(value = "from", required = false) Long from,
+            @RequestParam(value = "to", required = false) Long to,
+            @RequestParam(value = "service", required = false) String service,
+            @RequestParam(value = "env", required = false) String env) {
+        try {
+            return ResponseEntity.ok(traceSpanPersistenceService.getMongoSummary(
+                    QueryWindow.resolve(hours, from, to), service, cleanEnv(env)));
+        } catch (Exception e) {
+            rethrowIfSnapshotBudgetExceeded(e);
+            log.error("获取文档库汇总失败", e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    /**
      * Redis 追踪汇总（缓存页）。
      *
      * @param hours       时间窗小时

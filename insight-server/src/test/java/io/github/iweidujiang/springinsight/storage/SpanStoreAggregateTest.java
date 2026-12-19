@@ -104,6 +104,53 @@ class SpanStoreAggregateTest {
     }
 
     @Test
+    void sqliteMongoSummaryOverBudgetKeepsCollection() {
+        SqliteSpanStore store = sqlite(100);
+        try {
+            long now = System.currentTimeMillis();
+            TraceSpan http = new TraceSpan();
+            http.setServiceName("sca-user");
+            http.setTraceId("t-http");
+            http.setSpanId("t-http-root");
+            http.setComponent("Servlet");
+            http.setOperationName("GET /user/mongo");
+            http.setSuccess(true);
+            http.setStartTime(now - 2_000L);
+            http.setDurationMs(30L);
+
+            TraceSpan mongo = new TraceSpan();
+            mongo.setServiceName("sca-user");
+            mongo.setTraceId("t-mongo");
+            mongo.setSpanId("t-mongo-root");
+            mongo.setComponent("MONGODB");
+            mongo.setRemoteService("mongo:27017");
+            mongo.setOperationName("MONGODB find notes");
+            mongo.setSuccess(true);
+            mongo.setStartTime(now - 1_000L);
+            mongo.setDurationMs(40L);
+            mongo.setTags(Map.of("db.collection", "notes", "db.operation", "find"));
+            store.saveAll(List.of(http, mongo));
+
+            InsightServerStorageProperties budget = props(100);
+            budget.setSnapshotQueryMaxSpans(1);
+            TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, budget);
+            Map<String, Object> body = persistence.getMongoSummary(
+                    io.github.iweidujiang.springinsight.storage.QueryWindow.ofHours(24), null, null);
+            assertEquals(Boolean.TRUE, body.get("aggregated"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> kpis = (Map<String, Object>) body.get("kpis");
+            assertEquals(1, ((Number) kpis.get("spanCount")).intValue());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> rows = (List<Map<String, Object>>) body.get("byCollection");
+            assertEquals(1, rows.size());
+            assertEquals("notes", rows.get(0).get("collection"));
+            assertEquals("find", rows.get(0).get("operation"));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void sqliteRedisSummaryOverBudgetKeepsCommand() {
         SqliteSpanStore store = sqlite(100);
         try {
