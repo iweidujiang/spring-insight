@@ -593,9 +593,24 @@
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-19
+
+### 新增
 - 可以打开 MongoDB 文档库的同步追踪，默认关闭。打开后能看到集合和动作，例如查询或写入；出错总会留下，成功可以按慢查询时间过滤。文档和查询条件的原文不会进链路。没有文档库驱动时不会装配
 - MongoDB 文档库的响应式访问沿用同一个开关。能接在当前链路上，看到集合和动作；出错总会留下，成功仍按慢查询时间过滤。没有响应式驱动时不会装配
 - 打开缓存追踪后，响应式 Redis 命令也会记入链路，和同步命令一样能看到命令和 key。出错总会留下，成功可以按慢命令时间过滤。不另开开关
+
+### 说明
+- 可直接升 Agent，不要求先升监测中心。文档库和响应式 Redis 出现在现有链路瀑布里
+- Boot2 同号在分支 `2.7.x`，与本版一起发到 Central。Java 8 没有 JDK HTTP 客户端，该项不生效
+
+### 坐标
+| 项 | 值 |
+|----|-----|
+| Starter（Boot3） | `io.github.iweidujiang:spring-insight-agent-starter:0.10.0` |
+| Agent（Boot3） | `io.github.iweidujiang:insight-agent:0.10.0` |
+| Starter（Boot2） | `io.github.iweidujiang:spring-insight-agent-starter-boot2:0.10.0` |
+| Agent（Boot2） | `io.github.iweidujiang:insight-agent-boot2:0.10.0` |
 
 ## [0.9.0] — 2026-12-09
 
