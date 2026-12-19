@@ -248,11 +248,19 @@
                         <dt>消息操作</dt>
                         <dd>{{ selectedMessagingOperation }}</dd>
                       </div>
+                      <div v-if="selectedMongoCollection">
+                        <dt>集合</dt>
+                        <dd>{{ selectedMongoCollection }}</dd>
+                      </div>
+                      <div v-if="selectedMongoOperation">
+                        <dt>文档库动作</dt>
+                        <dd>{{ selectedMongoOperation }}</dd>
+                      </div>
                       <div><dt>spanId</dt><dd><code>{{ selected.spanId }}</code></dd></div>
                       <div><dt>parent</dt><dd><code>{{ selected.parentSpanId || '(root)' }}</code></dd></div>
                     </dl>
 
-                    <div v-if="selectedSql || selectedMessagingDestination" class="trace-aside__actions">
+                    <div v-if="selectedSql || selectedMessagingDestination || selectedMongoCollection" class="trace-aside__actions">
                       <el-button v-if="selectedSql" type="primary" plain size="small" @click="goSimilarSql">
                         <el-icon class="me-1"><Coin /></el-icon>同类 SQL
                       </el-button>
@@ -264,6 +272,15 @@
                         @click="goSimilarMessaging"
                       >
                         <el-icon class="me-1"><Message /></el-icon>同类消息
+                      </el-button>
+                      <el-button
+                        v-if="selectedMongoCollection"
+                        type="primary"
+                        plain
+                        size="small"
+                        @click="goSimilarMongo"
+                      >
+                        <el-icon class="me-1"><Coin /></el-icon>同类文档库
                       </el-button>
                     </div>
                   </el-tab-pane>
@@ -519,6 +536,13 @@ const troubleshootHints = computed(() => {
       detail: `${place} ${selectedMessagingDestination.value}。可用「同类消息」回到消息页，只看这一处。`
     })
   }
+  if (selectedMongoCollection.value) {
+    const action = selectedMongoOperation.value || '调用'
+    hints.push({
+      title: `文档库 ${action}`,
+      detail: `集合 ${selectedMongoCollection.value}。可用「同类文档库」回到数据库页，只看这一处。`
+    })
+  }
   const redisSlow = spanTagValue(span, 'redis.slow')
   if (
     String(span.component || '').toUpperCase() === 'REDIS' &&
@@ -582,6 +606,43 @@ const selectedMessagingOperation = computed(() =>
   messagingOperationFromSpan(selected.value)
 )
 
+const isMongoSpan = (span: TraceSpanLike | null | undefined): boolean => {
+  const component = String(span?.component || '').trim().toUpperCase()
+  if (component === 'MONGODB') return true
+  return spanTagValue(span, 'db.system').toLowerCase() === 'mongodb'
+}
+
+const mongoCollectionFromSpan = (span: TraceSpanLike | null | undefined): string => {
+  if (!span || !isMongoSpan(span)) return ''
+  const tagged = spanTagValue(span, 'db.collection')
+  if (tagged) return tagged
+  const parsed = mongoNameParts(span)
+  return parsed.collection
+}
+
+const mongoOperationFromSpan = (span: TraceSpanLike | null | undefined): string => {
+  if (!span || !isMongoSpan(span)) return ''
+  const tagged = spanTagValue(span, 'db.operation')
+  if (tagged) return tagged
+  return mongoNameParts(span).operation
+}
+
+/** 操作名形如「MONGODB insertOne orders」时，拆出动作和集合。 */
+const mongoNameParts = (span: TraceSpanLike): { operation: string; collection: string } => {
+  const op = String(span.operationName || '').trim()
+  if (!op.toUpperCase().startsWith('MONGODB ')) {
+    return { operation: '', collection: '' }
+  }
+  const rest = op.slice(8).trim()
+  const space = rest.indexOf(' ')
+  if (space < 0) return { operation: rest, collection: '' }
+  return { operation: rest.slice(0, space), collection: rest.slice(space + 1).trim() }
+}
+
+const selectedMongoCollection = computed(() => mongoCollectionFromSpan(selected.value))
+
+const selectedMongoOperation = computed(() => mongoOperationFromSpan(selected.value))
+
 const tagEntries = computed(() => {
   const tags = selected.value?.tags
   if (!tags || typeof tags !== 'object') return [] as [string, string][]
@@ -591,6 +652,7 @@ const tagEntries = computed(() => {
       // SQL / 消息字段已在上方单独展示，避免 Tags 重复堆叠
       if (k === 'db.sql' || k === 'sql') return false
       if (k === 'messaging.destination' || k === 'messaging.operation') return false
+      if (selectedMongoCollection.value && (k === 'db.collection' || k === 'db.operation')) return false
       return true
     })
     .map(([k, v]) => {
@@ -855,6 +917,22 @@ const goSimilarSql = () => {
   })
 }
 
+const goSimilarMongo = () => {
+  const collection = selectedMongoCollection.value
+  if (!collection) return
+  const window = resolveWindow(route.query, 24)
+  const service = String(selected.value?.serviceName || '').trim()
+  router.push({
+    path: '/jdbc',
+    query: mergeQuery({}, {
+      ...windowQueryPatch(window),
+      collection,
+      dbOp: selectedMongoOperation.value || null,
+      service: service || null
+    })
+  })
+}
+
 const goSimilarMessaging = () => {
   const destination = selectedMessagingDestination.value
   if (!destination) return
@@ -878,13 +956,18 @@ const goBack = () => {
     const window = resolveWindow(route.query, 24)
     const fingerprint =
       typeof route.query.fingerprint === 'string' ? route.query.fingerprint.trim() : ''
+    const collection =
+      typeof route.query.collection === 'string' ? route.query.collection.trim() : ''
+    const dbOp = typeof route.query.dbOp === 'string' ? route.query.dbOp.trim() : ''
     router.push({
       path: '/jdbc',
       query: mergeQuery(route.query, {
         ...windowQueryPatch(window),
         ret: null,
         span: null,
-        fingerprint: fingerprint || null
+        fingerprint: fingerprint || null,
+        collection: collection || null,
+        dbOp: dbOp || null
       })
     })
     return
@@ -916,6 +999,8 @@ const goBack = () => {
       ret: null,
       span: null,
       fingerprint: null,
+      collection: null,
+      dbOp: null,
       destination: null,
       operation: null,
       system: null

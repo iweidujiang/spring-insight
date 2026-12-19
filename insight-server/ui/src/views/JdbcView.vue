@@ -26,6 +26,12 @@
       <code class="si-jdbc-focus-fp" :title="focusFingerprint">{{ focusFingerprintShort }}</code>
       <el-button link type="primary" size="small" class="ms-1" @click="clearFingerprintFocus">清除</el-button>
     </SiAlert>
+    <SiAlert v-else-if="focusCollection" tone="info" class="si-jdbc__alert">
+      正在查看同类文档库：
+      <code class="si-jdbc-focus-fp" :title="focusCollection">{{ focusCollection }}</code>
+      <template v-if="focusDbOp"> · {{ focusDbOp }}</template>
+      <el-button link type="primary" size="small" class="ms-1" @click="clearMongoFocus">清除</el-button>
+    </SiAlert>
 
     <SiLoading v-if="loading" text="正在加载数据库汇总…" />
 
@@ -180,6 +186,7 @@
           </p>
         </SiEmpty>
         <template v-else>
+          <p class="si-jdbc-fp-hint">点击行或「样例链路」打开 Trace。返回后仍停在这个集合。</p>
           <div class="si-jdbc-mongo-sort" role="group" aria-label="文档库排序">
             <span>排序</span>
             <el-button
@@ -211,6 +218,9 @@
             :rows="sortedMongoRows"
             :columns="mongoColumns"
             :row-key="mongoKey"
+            :row-class="mongoRowClass"
+            clickable
+            @row-click="onMongoClick"
           >
             <template #cell-action="{ row }">
               <el-button
@@ -218,12 +228,15 @@
                 plain
                 size="small"
                 :disabled="!row.sampleTraceId"
-                @click.stop="goTrace(row.sampleTraceId, row.sampleSpanId)"
+                @click.stop="goMongoTrace(row)"
               >
                 样例链路
               </el-button>
             </template>
           </SiDataTable>
+          <p v-if="focusCollection && sortedMongoRows.length === 0" class="si-jdbc-fp-miss">
+            当前时间窗内没有匹配该集合的聚合行，可扩大时间范围或清除筛选。
+          </p>
         </template>
       </SiSection>
     </template>
@@ -284,6 +297,9 @@ const mongoSummary = ref<MongoSummary | null>(null)
 const mongoSort = ref<MongoSort>('callCount')
 /** 从链路「同类 SQL」或 URL 带入的指纹聚焦 */
 const focusFingerprint = ref('')
+/** 从链路「同类文档库」或 URL 带入的集合 / 动作聚焦 */
+const focusCollection = ref('')
+const focusDbOp = ref('')
 
 const focusFingerprintShort = computed(() => {
   const s = focusFingerprint.value
@@ -306,7 +322,15 @@ const displayedRecent = computed(() => {
 })
 
 const sortedMongoRows = computed(() => {
-  const rows = [...(mongoSummary.value?.byCollection || [])]
+  let rows = [...(mongoSummary.value?.byCollection || [])]
+  const collection = focusCollection.value
+  const op = focusDbOp.value
+  if (collection) {
+    rows = rows.filter((row) => row.collection === collection)
+  }
+  if (op) {
+    rows = rows.filter((row) => row.operation === op)
+  }
   const key = mongoSort.value
   rows.sort((left, right) => Number(right[key]) - Number(left[key]))
   return rows
@@ -437,7 +461,9 @@ const syncQueryToRoute = () => {
     query: mergeQuery(route.query, {
       ...windowQueryPatch(observationWindow.value),
       service: selectedService.value || null,
-      fingerprint: focusFingerprint.value || null
+      fingerprint: focusFingerprint.value || null,
+      collection: focusCollection.value || null,
+      dbOp: focusDbOp.value || null
     })
   })
 }
@@ -447,8 +473,21 @@ const applyFingerprintFromRoute = () => {
   focusFingerprint.value = typeof raw === 'string' ? raw.trim() : ''
 }
 
+const applyMongoFocusFromRoute = () => {
+  const collection = route.query.collection
+  const op = route.query.dbOp
+  focusCollection.value = typeof collection === 'string' ? collection.trim() : ''
+  focusDbOp.value = typeof op === 'string' ? op.trim() : ''
+}
+
 const clearFingerprintFocus = () => {
   focusFingerprint.value = ''
+  syncQueryToRoute()
+}
+
+const clearMongoFocus = () => {
+  focusCollection.value = ''
+  focusDbOp.value = ''
   syncQueryToRoute()
 }
 
@@ -482,6 +521,13 @@ const fingerprintRowClass = (row: FingerprintRow) =>
     ? 'si-jdbc-row--focus'
     : undefined
 
+const mongoRowClass = (row: MongoRow) =>
+  focusCollection.value &&
+  row.collection === focusCollection.value &&
+  (!focusDbOp.value || row.operation === focusDbOp.value)
+    ? 'si-jdbc-row--focus'
+    : undefined
+
 const recentRowClass = (row: RecentRow) =>
   focusFingerprint.value && normalizeSqlFingerprint(row.sql) === focusFingerprint.value
     ? 'si-jdbc-row--focus'
@@ -493,6 +539,25 @@ const onFingerprintClick = (row: FingerprintRow) => {
 
 const onRecentClick = (row: RecentRow) => {
   goTrace(row.traceId, row.spanId, normalizeSqlFingerprint(row.sql))
+}
+
+const onMongoClick = (row: MongoRow) => {
+  goMongoTrace(row)
+}
+
+const goMongoTrace = (row: MongoRow) => {
+  if (!row.sampleTraceId) return
+  router.push({
+    name: 'trace-detail',
+    params: { traceId: row.sampleTraceId },
+    query: mergeQuery({}, {
+      ...windowQueryPatch(observationWindow.value),
+      ret: 'jdbc',
+      ...(row.sampleSpanId ? { span: row.sampleSpanId } : {}),
+      collection: row.collection || focusCollection.value || null,
+      dbOp: row.operation || focusDbOp.value || null
+    })
+  })
 }
 
 const goTrace = (traceId: string, spanId?: string, fingerprint?: string) => {
@@ -547,12 +612,13 @@ onMounted(async () => {
   selectedService.value =
     typeof route.query.service === 'string' ? route.query.service.trim() : ''
   applyFingerprintFromRoute()
+  applyMongoFocusFromRoute()
   persistWindow(observationWindow.value)
   const q = route.query
   const hasWindowInUrl =
   (typeof q.hours === 'string' && q.hours !== '') ||
   (typeof q.from === 'string' && q.from !== '' && typeof q.to === 'string' && q.to !== '')
-  if (!hasWindowInUrl || focusFingerprint.value) {
+  if (!hasWindowInUrl || focusFingerprint.value || focusCollection.value) {
     syncQueryToRoute()
   }
   await loadServices()
@@ -572,6 +638,13 @@ watch(
   () => route.query.fingerprint,
   () => {
     applyFingerprintFromRoute()
+  }
+)
+
+watch(
+  () => [route.query.collection, route.query.dbOp],
+  () => {
+    applyMongoFocusFromRoute()
   }
 )
 </script>
