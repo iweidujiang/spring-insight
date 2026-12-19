@@ -2,12 +2,20 @@
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-19
+
 ### 新增
 - 文档库访问可以记到链路里（默认关）。同步和响应式共用一个开关。能看出集合和动作；出错总会留下；慢查询可以按时间过滤。文档内容不会记下来
 - 响应式 Redis 命令纳入现有缓存追踪，不另开开关。同步命令行为不变。出错总会留下，成功可以按慢命令时间过滤
 
 ### 说明
-- 开发线 **0.10.0-SNAPSHOT**，与主线 Agent 同号。Central 上已发布的仍是 **0.9.0**
+- 与主线 Agent 同号；这一版一起发到 Central。Java 8 没有 JDK HTTP 客户端，该项不生效
+
+### 坐标
+| 项 | 值 |
+|----|-----|
+| Starter | `io.github.iweidujiang:spring-insight-agent-starter-boot2:0.10.0` |
+| Agent | `io.github.iweidujiang:insight-agent-boot2:0.10.0` |
 
 ## [0.9.0] — 2026-12-09
 
