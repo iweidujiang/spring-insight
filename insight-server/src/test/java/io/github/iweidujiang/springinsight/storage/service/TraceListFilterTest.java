@@ -510,6 +510,69 @@ class TraceListFilterTest {
     }
 
     @Test
+    void redisSummary_countsReactiveCommandsWithSyncCommands() {
+        long now = System.currentTimeMillis();
+        TraceSpan syncGet = span("order", "t-sync", "REDIS GET", true, now - 1_000, 4);
+        syncGet.setComponent("REDIS");
+        syncGet.setRemoteService("redis:6379");
+        syncGet.setTags(Map.of("redis.command", "GET", "redis.key", "order:1"));
+
+        TraceSpan reactiveGet = span("order", "t-reactive", "REDIS GET", true, now - 400, 6);
+        reactiveGet.setComponent("REDIS");
+        reactiveGet.setRemoteService("redis:6379");
+        reactiveGet.setTags(Map.of("redis.command", "GET", "redis.key", "order:1:reactive"));
+
+        TraceSpanPersistenceService persistence = persistence(syncGet, reactiveGet);
+        Map<String, Object> all = persistence.getRedisSummary(24, null, 10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(2, ((Number) kpis.get("spanCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byCommand = (List<Map<String, Object>>) all.get("byCommand");
+        assertEquals(1, byCommand.size());
+        assertEquals("GET", byCommand.get(0).get("command"));
+        assertEquals(2, ((Number) byCommand.get(0).get("callCount")).intValue());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> recent = (List<Map<String, Object>>) all.get("recent");
+        assertEquals(2, recent.size());
+        assertTrue(recent.stream().anyMatch(row -> "order:1".equals(row.get("key"))));
+        assertTrue(recent.stream().anyMatch(row -> "order:1:reactive".equals(row.get("key"))));
+        assertNotEquals(Boolean.TRUE, all.get("aggregated"));
+    }
+
+    @Test
+    void redisSummary_overBudgetStillCountsReactiveWithSync() {
+        long now = System.currentTimeMillis();
+        TraceSpan syncGet = span("order", "t-sync", "REDIS GET", true, now - 1_000, 4);
+        syncGet.setComponent("REDIS");
+        syncGet.setRemoteService("redis:6379");
+        syncGet.setTags(Map.of("redis.command", "GET", "redis.key", "order:1"));
+
+        TraceSpan reactiveSet = span("order", "t-reactive", "REDIS SET", true, now - 400, 8);
+        reactiveSet.setComponent("REDIS");
+        reactiveSet.setRemoteService("redis:6379");
+        reactiveSet.setTags(Map.of("redis.command", "SET", "redis.key", "order:1:reactive"));
+
+        InsightServerStorageProperties storage = new InsightServerStorageProperties();
+        storage.setSnapshotQueryMaxSpans(1);
+        InMemorySpanStore store = new InMemorySpanStore(storage, "memory");
+        TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, storage);
+        persistence.saveTraceSpans(List.of(syncGet, reactiveSet));
+
+        Map<String, Object> all = persistence.getRedisSummary(24, null, 10);
+        assertEquals(Boolean.TRUE, all.get("aggregated"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kpis = (Map<String, Object>) all.get("kpis");
+        assertEquals(2, ((Number) kpis.get("spanCount")).intValue());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> byCommand = (List<Map<String, Object>>) all.get("byCommand");
+        assertTrue(byCommand.stream().anyMatch(row -> "GET".equals(row.get("command"))));
+        assertTrue(byCommand.stream().anyMatch(row -> "SET".equals(row.get("command"))));
+    }
+
+    @Test
     void messagingSummary_aggregatesByDestinationAndOperation() {
         long now = System.currentTimeMillis();
         TraceSpan http = span("sca-order", "t-http", "GET /order/1", true, now - 2_000, 40);

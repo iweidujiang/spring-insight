@@ -16,7 +16,7 @@
 
     <p class="si-redis-hint">
       <el-icon class="me-1"><InfoFilled /></el-icon>
-      仅统计 <code>component=REDIS</code> · {{ formatWindowLabel(observationWindow) }}
+      同步和响应式 Redis 命令一起统计 · {{ formatWindowLabel(observationWindow) }}
       <template v-if="selectedService"> · 服务 {{ selectedService }}</template>
     </p>
 
@@ -62,7 +62,7 @@
           可改选实际访问 Redis 的服务，或选「全部服务」。
         </p>
         <p v-else class="si-redis-empty__hint">
-          请确认业务已启用 <code>redis-tracing-enabled</code> 并上报到 insight-server；拓扑图不再显示缓存节点。
+          请确认业务已打开缓存追踪并上报到监测中心。同步和响应式命令用同一个开关；没有 Redis 时不会采集。拓扑图不再显示缓存节点。
         </p>
         <el-button
           v-if="selectedService"
@@ -91,7 +91,7 @@
           :count="summary.byCommand.length"
           label="按 Redis 命令聚合"
         >
-          <p class="si-redis-cmd-hint">按 GET / SET / HGET 等命令汇总次数与耗时；点击行或「样例链路」打开 Trace。</p>
+          <p class="si-redis-cmd-hint">同步和响应式命令按 GET / SET / HGET 等一起汇总次数与耗时；点击行或「样例链路」打开 Trace。</p>
           <ul v-if="commandBars.length" class="si-redis-cmd-bars" aria-label="命令次数分布">
             <li v-for="bar in commandBars" :key="bar.command" class="si-redis-cmd-bar">
               <span class="si-redis-cmd-type">{{ bar.command }}</span>

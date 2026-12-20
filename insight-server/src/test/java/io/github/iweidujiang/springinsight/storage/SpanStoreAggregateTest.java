@@ -199,6 +199,59 @@ class SpanStoreAggregateTest {
     }
 
     @Test
+    void sqliteRedisSummaryOverBudgetKeepsReactiveWithSync() {
+        SqliteSpanStore store = sqlite(100);
+        try {
+            long now = System.currentTimeMillis();
+            TraceSpan syncGet = new TraceSpan();
+            syncGet.setServiceName("order");
+            syncGet.setTraceId("t-sync");
+            syncGet.setSpanId("t-sync-root");
+            syncGet.setComponent("REDIS");
+            syncGet.setRemoteService("redis:6379");
+            syncGet.setOperationName("REDIS GET");
+            syncGet.setSuccess(true);
+            syncGet.setStartTime(now - 1_000L);
+            syncGet.setDurationMs(4L);
+            syncGet.setTags(Map.of("redis.command", "GET", "redis.key", "order:1"));
+
+            TraceSpan reactiveGet = new TraceSpan();
+            reactiveGet.setServiceName("order");
+            reactiveGet.setTraceId("t-reactive");
+            reactiveGet.setSpanId("t-reactive-root");
+            reactiveGet.setComponent("REDIS");
+            reactiveGet.setRemoteService("redis:6379");
+            reactiveGet.setOperationName("REDIS GET");
+            reactiveGet.setSuccess(true);
+            reactiveGet.setStartTime(now - 400L);
+            reactiveGet.setDurationMs(6L);
+            reactiveGet.setTags(Map.of("redis.command", "GET", "redis.key", "order:1:reactive"));
+            store.saveAll(List.of(syncGet, reactiveGet));
+
+            InsightServerStorageProperties budget = props(100);
+            budget.setSnapshotQueryMaxSpans(1);
+            TraceSpanPersistenceService persistence = new TraceSpanPersistenceService(store, budget);
+            Map<String, Object> body = persistence.getRedisSummary(24, null, 10);
+            assertEquals(Boolean.TRUE, body.get("aggregated"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> kpis = (Map<String, Object>) body.get("kpis");
+            assertEquals(2, ((Number) kpis.get("spanCount")).intValue());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> commands = (List<Map<String, Object>>) body.get("byCommand");
+            assertEquals(1, commands.size());
+            assertEquals("GET", commands.get(0).get("command"));
+            assertEquals(2, ((Number) commands.get(0).get("callCount")).intValue());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> recent = (List<Map<String, Object>>) body.get("recent");
+            assertEquals(2, recent.size());
+            assertTrue(recent.stream().anyMatch(row -> "order:1".equals(row.get("key"))));
+            assertTrue(recent.stream().anyMatch(row -> "order:1:reactive".equals(row.get("key"))));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void sqliteMessagingSummaryOverBudgetKeepsRabbitAndKafkaApart() {
         SqliteSpanStore store = sqlite(100);
         try {
