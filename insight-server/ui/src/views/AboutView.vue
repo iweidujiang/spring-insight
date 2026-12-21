@@ -117,8 +117,18 @@
           <el-button size="small" plain @click="copyYaml">复制配置</el-button>
         </li>
         <li>
+          <strong>按需打开库、缓存和文档库</strong>
+          <span>这些开关默认关闭。文档库需要 Agent 0.10.0 及以上；响应式 Redis 沿用缓存开关，不另开一个。没有对应驱动时不会采集。不打开时，原来的接入方式不变。</span>
+          <pre class="si-about__code"><code>spring:
+  insight:
+    jdbc-tracing-enabled: true
+    redis-tracing-enabled: true
+    mongo-tracing-enabled: true</code></pre>
+          <el-button size="small" plain @click="copyOptionalYaml">复制可选开关</el-button>
+        </li>
+        <li>
           <strong>造流量并刷新控制台</strong>
-          <span>启动业务服务，访问几个接口后回到仪表盘或拓扑点击刷新。</span>
+          <span>启动业务服务，访问几个接口后回到仪表盘或拓扑点击刷新。文档库打开后，链路里能看到集合和动作；数据库页按集合汇总。</span>
         </li>
       </ol>
       <p v-if="copyHint" class="si-about__copy-hint" role="status">{{ copyHint }}</p>
@@ -128,7 +138,7 @@
       <template #header>
         <div class="si-about__demo-head">
           <h5 class="si-about__demo-title"><el-icon class="si-about__icon--me-2"><VideoPlay /></el-icon>三分钟演示路径</h5>
-          <span class="si-about__demo-sub">配套 Agent 开启 JDBC / Redis 追踪更完整</span>
+          <span class="si-about__demo-sub">配套 Agent 开启 JDBC、Redis 或文档库追踪更完整</span>
         </div>
       </template>
       <ol class="si-about__demo-list">
@@ -203,8 +213,8 @@ const techTags = ['Spring Boot 3.5', 'Java 17+', 'Vue 3', 'TypeScript', 'ECharts
 const demoSteps = [
   { to: '/', label: '仪表盘', hint: '看 KPI、时段摘要、库/缓存卡片与最近请求' },
   { to: '/topology', label: '拓扑图', hint: '确认服务依赖边' },
-  { to: '/jdbc', label: '数据库', hint: '开启 jdbc-tracing-enabled 后看慢 SQL / 错误' },
-  { to: '/redis', label: '缓存', hint: '开启 redis-tracing-enabled 后看慢命令 / 错误' },
+  { to: '/jdbc', label: '数据库', hint: '开启 jdbc-tracing-enabled 后看慢 SQL / 错误；文档库要另开 mongo-tracing-enabled，按集合查看' },
+  { to: '/redis', label: '缓存', hint: '开启 redis-tracing-enabled 后看慢命令 / 错误；响应式命令用同一个开关' },
   { to: '/messaging', label: '消息', hint: '开启 rabbit 或 kafka 追踪后，分开看交换机 / 队列和 Topic' },
   { to: '/traces', label: '链路详情', hint: '打开一条 Trace →「排障包」下载；换一台监测中心时，到设置 → 存储导入' },
   { to: '/settings?section=ai', label: '设置 · AI', hint: '看就绪态 / 模型 / 失败原因；未配齐时按钮灰显有提示' }
@@ -268,6 +278,15 @@ function copyYaml() {
   insight:
     server-url: http://localhost:9966`
   void copyText(snippet, '已复制 YAML 配置')
+}
+
+function copyOptionalYaml() {
+  const snippet = `spring:
+  insight:
+    jdbc-tracing-enabled: true
+    redis-tracing-enabled: true
+    mongo-tracing-enabled: true`
+  void copyText(snippet, '已复制可选开关')
 }
 
 async function scrollToSetupHash() {

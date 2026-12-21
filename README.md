@@ -28,7 +28,7 @@ Spring Insight 更轻：
 - **排障闭环**：统一时间窗、错误分析、数据库 / 缓存页、告警可点回控制台
 - **个人 / 小团队友好**：不必上重型 APM 也能把请求看清楚
 
-当前发版：**Server `2.5.0`** + **Agent / Starter `0.10.0`**。可直接升 Agent，不要求先升监测中心。文档库追踪默认关闭，打开后能看到集合和动作；响应式 Redis 沿用现有缓存追踪。没有对应驱动时不会装配。调用记录太多时，数据库、缓存、消息和服务详情仍能看次数、错误和耗时。Kafka 与环境名仍可用。Rabbit 消息观测仍需 Agent **`≥ 0.8.0`** 并开启 `rabbit-tracing-enabled`。变更详见 [CHANGELOG](CHANGELOG.md)。
+当前发版：**Server `2.5.0`** + **Agent / Starter `0.10.0`**。可直接升 Agent，不要求先升监测中心。文档库追踪默认关闭，需要 Agent **`≥ 0.10.0`**；打开后链路里能看到集合和动作。响应式 Redis 沿用现有缓存追踪，不另开开关。没有对应驱动时不会装配。仍用 **`0.9.x`**、或不打开这些开关时，原来的 JDBC 和 Redis 追踪不变。调用记录太多时，数据库、缓存、消息和服务详情仍能看次数、错误和耗时。Kafka 与环境名仍可用。Rabbit 消息观测仍需 Agent **`≥ 0.8.0`** 并开启 `rabbit-tracing-enabled`。变更详见 [CHANGELOG](CHANGELOG.md)。
 
 ---
 
@@ -97,7 +97,9 @@ spring:
     # env: prod                         # 环境名，随心跳和链路上报；不填则不带。控制台顶栏可按它筛选
     jdbc-tracing-enabled: true          # 慢 SQL / 错误进「数据库」页；应用有 MyBatis 时，SQL 链路会带上 Mapper 方法名
     # jdbc-slow-threshold-ms: 500
-    # redis-tracing-enabled: true       # 慢命令 / 错误进「缓存」页
+    # redis-tracing-enabled: true       # 慢命令 / 错误进「缓存」页；同步和响应式命令共用这个开关
+    # mongo-tracing-enabled: true       # 文档库追踪，默认关；需要 Agent 0.10.0 及以上。同步和响应式共用
+    # mongo-slow-threshold-ms: 500      # 成功且快于该毫秒数的文档库调用不上报；错误总会留下
     # rabbit-tracing-enabled: true      # Rabbit 生产/消费 → 链路瀑布与「消息」页（不进服务拓扑）
     # kafka-tracing-enabled: true       # Kafka 生产/消费 →「消息」页按 Topic 汇总，并在服务拓扑里显示为消息节点（默认关；不计入热点依赖）
     # scheduled-tracing-enabled: true   # @Scheduled → 链路列表可搜 SCHEDULED 类名.方法名（默认关；失败总会上报，成功可按 scheduled-slow-threshold-ms 过滤）
@@ -107,6 +109,14 @@ spring:
     jvm-metrics:
       enabled: true                     # 服务详情看堆 / GC / 线程曲线
 ```
+
+文档库要 Agent / Starter **`0.10.0`** 及以上，并打开 `mongo-tracing-enabled`。业务里已有 Spring Data MongoDB 或对应的同步、响应式驱动时才会采集；没有驱动就跳过。同步和响应式用同一个开关。只记录集合和动作，例如 `find`、`insertOne`，不记录文档或查询条件原文。出错总会留下；成功的调用默认只留下慢于 500 毫秒的。
+
+测过的范围：联调用的是 Spring Boot **3.5.9** 带上的 Spring Data MongoDB **4.5** 和 Mongo 驱动 **5.5**，示例走同步访问。Boot **2.7.18** 带上的驱动 **4.6**，在 Agent 单测里覆盖了同步和响应式包装。Boot 2.7 用 Boot2 坐标，开关相同。其它驱动版本只要有对应的类也会尝试装配，但不在这次测过的范围里。
+
+打开后，链路瀑布能看到这些调用。数据库页按集合和动作汇总、以及拓扑上把文档库画成数据依赖，需要监测中心带有这些页面；当前已发布的监测中心仍是 **`2.5.0`**，在升级之前先到链路详情里看。
+
+响应式 Redis 不另开开关。打开已有的 `redis-tracing-enabled` 后，响应式命令和同步命令一样进入链路；缓存页把它们按命令放在一起。仍用 **`0.9.x`** 时，同步 Redis 追踪保持原样，响应式命令不会开始采集。
 
 业务日志要看见和链路详情相同的编号，保持上面的开关为开，并加上：
 
@@ -125,7 +135,7 @@ logging:
 curl "http://localhost:8080/call-rabbit-roundtrip"
 ```
 
-其它常用造数：`/order/create`、`/call-jdbc-slow`、`/call-redis-mix`。详见该仓 README「Rabbit 追踪」一节。
+其它常用造数：`/order/create`、`/call-jdbc-slow`、`/call-redis-mix`、`/call-redis-reactive`、`/call-mongo-note`。详见该仓 README。
 
 Spring Boot **2.7.x** 请使用 Boot2 坐标（`spring-insight-agent-starter-boot2` / `insight-agent-boot2`，版本同为 `0.10.0`），见 Central 与 [CHANGELOG](CHANGELOG.md) Agent 章节。
 
@@ -176,7 +186,7 @@ insight.example.com {
 | 仪表盘 | KPI、时段摘要、健康 / 慢服务、库与缓存卡片、最近请求；无数据时有接入引导。明细太多或已被清掉时，可在设置里打开分钟汇总，错误率和 p95 仍能看，并标明是汇总 |
 | 服务拓扑 | 依赖关系与健康分着色；可选环形 / 力导向 / 层次布局，可按调用量过滤弱边；库、缓存和 Rabbit 目的地不进拓扑，Kafka Topic 以消息节点显示 |
 | 链路追踪 | 列表筛选、瀑布图（关键路径、SQL 预览、异常高亮）；可复制含筛选的分享链接；可对比两条 Trace、下载脱敏排障包。设置 → 存储可以把排障包导入这台监测中心，再打开那条链路；单个文件有大小和条数上限 |
-| 数据库 / 缓存 / 消息 | JDBC / Redis / Rabbit / Kafka 追踪（默认关）；SQL 指纹与缓存按命令汇总；侧栏「消息」分开看 Rabbit 目的地和 Kafka Topic；均可与链路互相跳转 |
+| 数据库 / 缓存 / 消息 | JDBC / Redis / 文档库 / Rabbit / Kafka 追踪（默认关）；SQL 指纹与缓存按命令汇总，同步和响应式 Redis 命令放在一起；侧栏「消息」分开看 Rabbit 目的地和 Kafka Topic；均可与链路互相跳转 |
 | 错误与告警 | 错误分析；告警历史（同一条在恢复前反复触发时累加次数）；钉钉 / 飞书 / 企微 / 邮件 / Webhook，消息可带深链回控制台 |
 | 服务与 JVM | 服务列表 / 详情（列表写出环境名）；在线 / 沉默（可合并心跳）；关于页可见推荐 Agent 版本；可选 JVM 运行时曲线 |
 | 体验 | 统一时间窗（近 N 小时或自定义起止）；顶栏可按环境筛选，仪表盘、拓扑和链路一起变；亮 / 暗 / 跟随系统主题 |
@@ -199,13 +209,13 @@ KPI、时段摘要、健康 / 慢服务、库与缓存、最近请求。
 
 ### 数据库
 
-按库汇总、SQL 指纹与最近 JDBC；可打开样例链路。
+按库汇总、SQL 指纹与最近 JDBC；可打开样例链路。文档库打开后，先到链路瀑布里看集合和动作。
 
 <img width="2214" height="486" alt="数据库" src="https://github.com/user-attachments/assets/030d71c0-2b02-4c8b-bd74-ce52319df075" />
 
 ### 缓存
 
-侧栏「缓存」：Redis KPI、按实例聚合与最近命令。
+侧栏「缓存」：Redis KPI、按实例聚合与最近命令。同步和响应式命令按 GET / SET 等放在一起。
 
 ### 链路追踪
 
