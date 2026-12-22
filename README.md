@@ -7,7 +7,7 @@
   <a href="https://opensource.org/licenses/Apache-2.0"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License" /></a>
   <a href="https://www.oracle.com/java/"><img src="https://img.shields.io/badge/Agent-JDK%2017%2B-orange" alt="Java" /></a>
   <a href="https://spring.io/projects/spring-boot"><img src="https://img.shields.io/badge/Spring%20Boot-3.x%20%2F%202.7-brightgreen" alt="Spring Boot" /></a>
-  <a href="https://github.com/iweidujiang/spring-insight/releases/tag/v2.5.0"><img src="https://img.shields.io/badge/Server-2.5.0-green.svg" alt="Server" /></a>
+  <a href="https://github.com/iweidujiang/spring-insight/releases/tag/v2.6.0"><img src="https://img.shields.io/badge/Server-2.6.0-green.svg" alt="Server" /></a>
   <a href="https://central.sonatype.com/artifact/io.github.iweidujiang/spring-insight-agent-starter/0.10.0"><img src="https://img.shields.io/badge/Agent-0.10.0-blue.svg" alt="Agent" /></a>
 </p>
 
@@ -28,7 +28,7 @@ Spring Insight 更轻：
 - **排障闭环**：统一时间窗、错误分析、数据库 / 缓存页、告警可点回控制台
 - **个人 / 小团队友好**：不必上重型 APM 也能把请求看清楚
 
-当前发版：**Server `2.5.0`** + **Agent / Starter `0.10.0`**。可直接升 Agent，不要求先升监测中心。文档库追踪默认关闭，需要 Agent **`≥ 0.10.0`**；打开后链路里能看到集合和动作。响应式 Redis 沿用现有缓存追踪，不另开开关。没有对应驱动时不会装配。仍用 **`0.9.x`**、或不打开这些开关时，原来的 JDBC 和 Redis 追踪不变。调用记录太多时，数据库、缓存、消息和服务详情仍能看次数、错误和耗时。Kafka 与环境名仍可用。Rabbit 消息观测仍需 Agent **`≥ 0.8.0`** 并开启 `rabbit-tracing-enabled`。变更详见 [CHANGELOG](CHANGELOG.md)。
+当前发版：**Server `2.6.0`** + **Agent / Starter `0.10.0`**。数据库页能按集合看文档库，拓扑把文档库画成数据依赖，缓存页把响应式 Redis 命令和同步命令放在一起。文档库追踪默认关闭，需要 Agent **`≥ 0.10.0`**。响应式 Redis 沿用现有缓存追踪，不另开开关。没有对应驱动时不会装配。仍用 **`0.9.x`**、或不打开这些开关时，原来的 JDBC 和 Redis 追踪不变。可直接升级监测中心，不新发 Agent。调用记录太多时，数据库、缓存、消息和服务详情仍能看次数、错误和耗时。Kafka 与环境名仍可用。Rabbit 消息观测仍需 Agent **`≥ 0.8.0`** 并开启 `rabbit-tracing-enabled`。变更详见 [CHANGELOG](CHANGELOG.md)。
 
 ---
 
@@ -43,17 +43,17 @@ docker run --rm -p 9966:9966 \
   -e SPRING_INSIGHT_SERVER_STORAGE_MODE=sqlite \
   -e SPRING_INSIGHT_SERVER_STORAGE_SQLITE_PATH=/data/insight.db \
   -v spring-insight-data:/data \
-  ghcr.io/iweidujiang/spring-insight-server:2.5.0
+  ghcr.io/iweidujiang/spring-insight-server:2.6.0
 ```
 
 或在仓库根目录：`docker compose up -d`（默认镜像与上表版本一致；持久化默认 **sqlite**）。
 
 **可执行 jar**
 
-从 [Releases](https://github.com/iweidujiang/spring-insight/releases) 下载 `insight-server-2.5.0.jar`（需 JDK 17+）：
+从 [Releases](https://github.com/iweidujiang/spring-insight/releases) 下载 `insight-server-2.6.0.jar`（需 JDK 17+）：
 
 ```bash
-java -jar insight-server-2.5.0.jar \
+java -jar insight-server-2.6.0.jar \
   --spring.insight.server.storage.mode=sqlite \
   --spring.insight.server.storage.sqlite.path=./data/insight.db
 ```
@@ -114,7 +114,7 @@ spring:
 
 测过的范围：联调用的是 Spring Boot **3.5.9** 带上的 Spring Data MongoDB **4.5** 和 Mongo 驱动 **5.5**，示例走同步访问。Boot **2.7.18** 带上的驱动 **4.6**，在 Agent 单测里覆盖了同步和响应式包装。Boot 2.7 用 Boot2 坐标，开关相同。其它驱动版本只要有对应的类也会尝试装配，但不在这次测过的范围里。
 
-打开后，链路瀑布能看到这些调用。数据库页按集合和动作汇总、以及拓扑上把文档库画成数据依赖，需要监测中心带有这些页面；当前已发布的监测中心仍是 **`2.5.0`**，在升级之前先到链路详情里看。
+打开后，链路瀑布能看到这些调用。数据库页按集合和动作汇总，拓扑上把文档库画成数据依赖。
 
 响应式 Redis 不另开开关。打开已有的 `redis-tracing-enabled` 后，响应式命令和同步命令一样进入链路；缓存页把它们按命令放在一起。仍用 **`0.9.x`** 时，同步 Redis 追踪保持原样，响应式命令不会开始采集。
 
@@ -184,9 +184,9 @@ insight.example.com {
 |------|------|
 | HTTP 采集 | Feign、WebClient、Gateway、RestTemplate、RestClient 等；跨服务透传 Trace |
 | 仪表盘 | KPI、时段摘要、健康 / 慢服务、库与缓存卡片、最近请求；无数据时有接入引导。明细太多或已被清掉时，可在设置里打开分钟汇总，错误率和 p95 仍能看，并标明是汇总 |
-| 服务拓扑 | 依赖关系与健康分着色；可选环形 / 力导向 / 层次布局，可按调用量过滤弱边；库、缓存和 Rabbit 目的地不进拓扑，Kafka Topic 以消息节点显示 |
+| 服务拓扑 | 依赖关系与健康分着色；可选环形 / 力导向 / 层次布局，可按调用量过滤弱边；JDBC、缓存和 Rabbit 目的地不进拓扑，Kafka Topic 以消息节点显示，文档库按实例显示为数据依赖 |
 | 链路追踪 | 列表筛选、瀑布图（关键路径、SQL 预览、异常高亮）；可复制含筛选的分享链接；可对比两条 Trace、下载脱敏排障包。设置 → 存储可以把排障包导入这台监测中心，再打开那条链路；单个文件有大小和条数上限 |
-| 数据库 / 缓存 / 消息 | JDBC / Redis / 文档库 / Rabbit / Kafka 追踪（默认关）；SQL 指纹与缓存按命令汇总，同步和响应式 Redis 命令放在一起；侧栏「消息」分开看 Rabbit 目的地和 Kafka Topic；均可与链路互相跳转 |
+| 数据库 / 缓存 / 消息 | JDBC / Redis / 文档库 / Rabbit / Kafka 追踪（默认关）；SQL 指纹、文档库按集合、缓存按命令汇总，同步和响应式 Redis 命令放在一起；侧栏「消息」分开看 Rabbit 目的地和 Kafka Topic；均可与链路互相跳转 |
 | 错误与告警 | 错误分析；告警历史（同一条在恢复前反复触发时累加次数）；钉钉 / 飞书 / 企微 / 邮件 / Webhook，消息可带深链回控制台 |
 | 服务与 JVM | 服务列表 / 详情（列表写出环境名）；在线 / 沉默（可合并心跳）；关于页可见推荐 Agent 版本；可选 JVM 运行时曲线 |
 | 体验 | 统一时间窗（近 N 小时或自定义起止）；顶栏可按环境筛选，仪表盘、拓扑和链路一起变；亮 / 暗 / 跟随系统主题 |
@@ -209,7 +209,7 @@ KPI、时段摘要、健康 / 慢服务、库与缓存、最近请求。
 
 ### 数据库
 
-按库汇总、SQL 指纹与最近 JDBC；可打开样例链路。文档库打开后，先到链路瀑布里看集合和动作。
+按库汇总、SQL 指纹与最近 JDBC；文档库按集合和动作分开汇总。可打开样例链路，并从集合回到对应链路。
 
 <img width="2214" height="486" alt="数据库" src="https://github.com/user-attachments/assets/030d71c0-2b02-4c8b-bd74-ce52319df075" />
 
@@ -243,7 +243,7 @@ KPI、时段摘要、健康 / 慢服务、库与缓存、最近请求。
 | 模块 | 角色 | 当前版本 |
 |------|------|----------|
 | `spring-insight-agent-starter` | 业务侧依赖（Boot3） | `0.10.0`（Maven Central） |
-| `insight-server` | 监测中心（含控制台） | `2.5.0`（GHCR / Release jar） |
+| `insight-server` | 监测中心（含控制台） | `2.6.0`（GHCR / Release jar） |
 
 Agent 与 Server **分线发版**：控制台与查询能力升 Server 即可；只有埋点 / 协议变更才需要升 Agent。升级说明见 [CHANGELOG](CHANGELOG.md)。
 
