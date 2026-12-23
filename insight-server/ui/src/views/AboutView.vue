@@ -205,7 +205,7 @@ const evictedSpansLabel = computed(() => formatSpanCount(evictedSpans.value))
 
 const agentVersionForSnippet = computed(() => {
   const v = agentVersion.value.trim()
-  return !v || v === '…' || v === 'unknown' ? '0.8.0-SNAPSHOT' : v
+  return v || 'unknown'
 })
 
 const techTags = ['Spring Boot 3.5', 'Java 17+', 'Vue 3', 'TypeScript', 'ECharts']
