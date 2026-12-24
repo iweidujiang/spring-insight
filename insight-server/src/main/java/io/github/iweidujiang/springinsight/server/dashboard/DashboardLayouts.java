@@ -81,7 +81,8 @@ public final class DashboardLayouts {
                 panel("summary", "period-summary", 0, 1, 4, 1, true),
                 panel("collector", "collector", 0, 2, 4, 1, true),
                 panel("jdbc", "jdbc", 0, 3, 2, 1, true),
-                panel("redis", "redis", 2, 3, 2, 1, true),
+                panel("redis", "redis", 2, 3, 1, 1, true),
+                panel("mongo", "mongo", 3, 3, 1, 1, true),
                 panel("service-health", "service-health", 0, 4, 1, 1, true),
                 panel("slow-services", "slow-services", 1, 4, 1, 1, true),
                 panel("error-services", "error-services", 2, 4, 1, 1, true),
@@ -108,7 +109,8 @@ public final class DashboardLayouts {
                 panel("recent-traces", "recent-traces", 2, 4, 2, 2, true),
                 panel("collector", "collector", 0, 6, 4, 1, true),
                 panel("jdbc", "jdbc", 0, 7, 2, 1, false),
-                panel("redis", "redis", 2, 7, 2, 1, false),
+                panel("redis", "redis", 2, 7, 1, 1, false),
+                panel("mongo", "mongo", 3, 7, 1, 1, false),
                 panel("service-health", "service-health", 0, 8, 2, 1, false),
                 panel("hot-dependencies", "hot-dependencies", 2, 8, 2, 1, false),
                 panel("slo-budget", "slo-budget", 0, 9, 4, 1, false),
@@ -124,7 +126,8 @@ public final class DashboardLayouts {
         layout.setTemplateId(TEMPLATE_JDBC);
         layout.setPanels(List.of(
                 panel("kpi", "kpi", 0, 0, 4, 1, true),
-                panel("jdbc", "jdbc", 0, 1, 4, 2, true),
+                panel("jdbc", "jdbc", 0, 1, 2, 2, true),
+                panel("mongo", "mongo", 2, 1, 2, 2, true),
                 panel("slow-services", "slow-services", 0, 3, 2, 2, true),
                 panel("recent-traces", "recent-traces", 2, 3, 2, 2, true),
                 panel("summary", "period-summary", 0, 5, 4, 1, true),
@@ -153,14 +156,15 @@ public final class DashboardLayouts {
                 panel("summary", "period-summary", 0, 5, 4, 1, true),
                 panel("collector", "collector", 0, 6, 4, 1, false),
                 panel("jdbc", "jdbc", 0, 7, 2, 1, false),
-                panel("service-health", "service-health", 2, 7, 2, 1, false),
-                panel("hot-dependencies", "hot-dependencies", 0, 8, 2, 1, false),
-                panel("service-rank", "service-rank", 2, 8, 2, 1, false),
-                panel("error-services", "error-services", 0, 9, 4, 1, false),
-                panel("slo-budget", "slo-budget", 0, 10, 4, 1, false),
-                panel("health-donut", "health-donut", 0, 11, 1, 1, false),
-                panel("sankey", "sankey", 1, 11, 2, 1, false),
-                panel("error-funnel", "error-funnel", 3, 11, 1, 1, false)
+                panel("mongo", "mongo", 2, 7, 2, 1, false),
+                panel("service-health", "service-health", 0, 8, 2, 1, false),
+                panel("hot-dependencies", "hot-dependencies", 2, 8, 2, 1, false),
+                panel("service-rank", "service-rank", 0, 9, 2, 1, false),
+                panel("error-services", "error-services", 0, 10, 4, 1, false),
+                panel("slo-budget", "slo-budget", 0, 11, 4, 1, false),
+                panel("health-donut", "health-donut", 0, 12, 1, 1, false),
+                panel("sankey", "sankey", 1, 12, 2, 1, false),
+                panel("error-funnel", "error-funnel", 3, 12, 1, 1, false)
         ));
         return layout;
     }
@@ -173,7 +177,8 @@ public final class DashboardLayouts {
                 panel("summary", "period-summary", 0, 1, 4, 1, true),
                 panel("collector", "collector", 0, 2, 4, 1, false),
                 panel("jdbc", "jdbc", 0, 3, 2, 1, false),
-                panel("redis", "redis", 2, 3, 2, 1, false),
+                panel("redis", "redis", 2, 3, 1, 1, false),
+                panel("mongo", "mongo", 3, 3, 1, 1, false),
                 panel("service-health", "service-health", 0, 4, 2, 1, false),
                 panel("slow-services", "slow-services", 2, 4, 1, 1, false),
                 panel("error-services", "error-services", 3, 4, 1, 1, false),

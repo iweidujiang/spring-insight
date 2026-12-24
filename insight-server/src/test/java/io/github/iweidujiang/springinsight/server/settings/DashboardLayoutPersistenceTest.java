@@ -47,6 +47,7 @@ class DashboardLayoutPersistenceTest {
         assertTrue(layout.getPanels().stream().anyMatch(p -> "period-summary".equals(p.getType())));
         assertTrue(layout.getPanels().stream().anyMatch(p -> "health-donut".equals(p.getId())));
         assertTrue(layout.getPanels().stream().anyMatch(p -> "error-services".equals(p.getId())));
+        assertTrue(layout.getPanels().stream().anyMatch(p -> "mongo".equals(p.getId()) && p.isVisible()));
     }
 
     @Test

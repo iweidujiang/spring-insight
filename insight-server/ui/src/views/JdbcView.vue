@@ -173,6 +173,7 @@
         </SiSection>
       </template>
 
+      <div id="mongo" class="si-jdbc-mongo">
       <SiSection
         title="文档库"
         icon="Coin"
@@ -239,12 +240,13 @@
           </p>
         </template>
       </SiSection>
+      </div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { InfoFilled, Coin } from '@element-plus/icons-vue'
 import SiAlert from '../components/SiAlert.vue'
@@ -464,7 +466,8 @@ const syncQueryToRoute = () => {
       fingerprint: focusFingerprint.value || null,
       collection: focusCollection.value || null,
       dbOp: focusDbOp.value || null
-    })
+    }),
+    hash: route.hash
   })
 }
 
@@ -623,7 +626,22 @@ onMounted(async () => {
   }
   await loadServices()
   await load()
+  await scrollToMongoHash()
 })
+
+watch(
+  () => route.hash,
+  () => {
+    void scrollToMongoHash()
+  }
+)
+
+/** 从仪表盘文档库卡片进来时，滚到文档库一段 */
+async function scrollToMongoHash() {
+  if (route.hash !== '#mongo') return
+  await nextTick()
+  document.getElementById('mongo')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 watch(
   () => resolveEnv(route.query),
@@ -695,6 +713,10 @@ watch(
 :deep(.si-jdbc-cell--warning) {
   color: var(--warning-color);
   font-weight: 600;
+}
+
+.si-jdbc-mongo {
+  scroll-margin-top: 1rem;
 }
 
 .si-jdbc-hint {

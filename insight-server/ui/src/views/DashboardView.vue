@@ -208,7 +208,7 @@
 
       <!-- 统一卡片网格 -->
       <section v-if="showOverviewSection" class="si-overview" aria-label="服务概览">
-        <!-- 第一行：摘要 + 采集器 + 数据库 + 缓存 -->
+        <!-- 第一行：摘要 + 采集器 + 数据库 + 缓存 + 文档库 -->
         <div v-if="showMetaRow" class="si-overview__row si-overview__row--meta">
           <!-- 时段摘要卡片 -->
           <div v-if="panelVisible('summary')" class="si-overview__panel si-overview__panel--summary" :style="{ order: panelOrder('summary') }">
@@ -292,6 +292,25 @@
             </template>
             <p v-else class="si-infra__empty">
               暂无 Redis 调用
+            </p>
+          </div>
+
+          <!-- 文档库卡片 -->
+          <div v-if="panelVisible('mongo')" class="si-overview__panel" :style="{ order: panelOrder('mongo') }">
+            <div class="si-overview__head">
+              <span><el-icon class="me-2"><Coin /></el-icon>文档库</span>
+              <el-button link type="primary" size="small" @click="goMongo()">打开</el-button>
+            </div>
+            <template v-if="mongoKpis && mongoKpis.spanCount > 0">
+              <div class="si-collector-metrics">
+                <div><em>次数</em><strong>{{ mongoKpis.spanCount }}</strong></div>
+                <div><em>错误</em><strong :class="{ 'is-danger': mongoKpis.errorCount > 0 }">{{ mongoKpis.errorCount }}</strong></div>
+                <div><em>慢</em><strong :class="{ 'is-warn': mongoKpis.slowCount > 0 }">{{ mongoKpis.slowCount }}</strong></div>
+                <div><em>p95</em><strong>{{ formatMs(mongoKpis.p95Ms) }}</strong></div>
+              </div>
+            </template>
+            <p v-else class="si-infra__empty">
+              暂无文档库调用。请打开文档库追踪（默认关闭）。
             </p>
           </div>
         </div>
@@ -575,6 +594,7 @@ const PANEL_CATALOG: ReadonlyArray<{ id: string; type: string; label: string }> 
   { id: 'collector', type: 'collector', label: '采集器' },
   { id: 'jdbc', type: 'jdbc', label: '数据库' },
   { id: 'redis', type: 'redis', label: '缓存' },
+  { id: 'mongo', type: 'mongo', label: '文档库' },
   { id: 'service-health', type: 'service-health', label: '服务健康' },
   { id: 'slow-services', type: 'slow-services', label: '慢服务' },
   { id: 'error-services', type: 'error-services', label: '异常服务' },
@@ -649,6 +669,7 @@ type InfraKpis = {
 }
 const jdbcKpis = ref<InfraKpis | null>(null)
 const redisKpis = ref<InfraKpis | null>(null)
+const mongoKpis = ref<InfraKpis | null>(null)
 
 let serviceRankChart: echarts.ECharts | null = null
 let healthDonutChart: echarts.ECharts | null = null
@@ -756,6 +777,7 @@ const showMetaRow = computed(() =>
   || (panelVisible('collector') && !!collectorStats.value)
   || panelVisible('jdbc')
   || panelVisible('redis')
+  || panelVisible('mongo')
 )
 
 const showDataRow = computed(() =>
@@ -1184,6 +1206,8 @@ const navWindowQuery = () =>
 
 const goJdbc = () => router.push({ path: '/jdbc', query: navWindowQuery() })
 const goRedis = () => router.push({ path: '/redis', query: navWindowQuery() })
+/** 打开数据库页并落到文档库一段 */
+const goMongo = () => router.push({ path: '/jdbc', query: navWindowQuery(), hash: '#mongo' })
 const goTraces = (extra: Record<string, string> = {}) => {
   router.push({ path: '/traces', query: mergeQuery(navWindowQuery(), extra) })
 }
@@ -1619,6 +1643,7 @@ const loadData = async () => {
       period,
       jdbcSummary,
       redisSummary,
+      mongoSummary,
       budgets
     ] = await Promise.all([
       ApiService.getServiceNames(env),
@@ -1660,6 +1685,12 @@ const loadData = async () => {
         }
         return null
       }),
+      ApiService.getMongoSummary(window, undefined, env).catch((err) => {
+        if (isQueryTooLargeError(err)) {
+          queryBudgetHint.value = queryTooLargeMessage(queryTooLargeDetail(err))
+        }
+        return null
+      }),
       ApiService.listSloBudgets(h === 0 ? 0 : h)
     ])
     services.value = serviceNames
@@ -1676,6 +1707,7 @@ const loadData = async () => {
     periodExplain.value = null
     jdbcKpis.value = jdbcSummary?.kpis ?? null
     redisKpis.value = redisSummary?.kpis ?? null
+    mongoKpis.value = mongoSummary?.kpis ?? null
     sloBudgets.value = budgets
     totalSpans.value = serviceStatsData.reduce((sum: number, s: any) => sum + (s.totalSpans || 0), 0)
   } catch (error) {
