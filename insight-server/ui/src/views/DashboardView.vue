@@ -49,7 +49,7 @@
             size="small"
             :loading="layoutSaving"
             :aria-expanded="layoutMenuOpen"
-            title="切换仪表盘布局模板"
+            title="切换仪表盘布局、模块显隐和顺序"
             @click.stop="toggleLayoutMenu"
           >
             <el-icon v-if="!layoutSaving" class="me-1"><Grid /></el-icon>
@@ -70,25 +70,43 @@
               </button>
             </li>
             <li v-if="templates.length" class="si-layout-menu__divider" role="separator"></li>
-            <li class="si-layout-menu__section" role="presentation">模块显隐</li>
+            <li class="si-layout-menu__section" role="presentation">模块显隐与顺序</li>
             <li
-              v-for="mod in PANEL_CATALOG"
+              v-for="(mod, index) in orderedModules"
               :key="'mod-' + mod.id"
               role="none"
             >
-              <button
-                type="button"
-                class="si-layout-menu__item si-layout-menu__item--toggle"
-                role="menuitemcheckbox"
-                :aria-checked="panelVisible(mod.id)"
-                :disabled="layoutSaving"
-                @click="togglePanelVisible(mod.id)"
-              >
-                <span class="si-layout-menu__check" :class="{ 'is-on': panelVisible(mod.id) }" aria-hidden="true">
-                  {{ panelVisible(mod.id) ? '✓' : '' }}
-                </span>
-                <span class="si-layout-menu__name">{{ mod.label }}</span>
-              </button>
+              <div class="si-layout-menu__row">
+                <button
+                  type="button"
+                  class="si-layout-menu__item si-layout-menu__item--toggle"
+                  role="menuitemcheckbox"
+                  :aria-checked="panelVisible(mod.id)"
+                  :disabled="layoutSaving"
+                  @click="togglePanelVisible(mod.id)"
+                >
+                  <span class="si-layout-menu__check" :class="{ 'is-on': panelVisible(mod.id) }" aria-hidden="true">
+                    {{ panelVisible(mod.id) ? '✓' : '' }}
+                  </span>
+                  <span class="si-layout-menu__name">{{ mod.label }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="si-layout-menu__move"
+                  :disabled="layoutSaving || index === 0"
+                  :aria-label="'上移' + mod.label"
+                  title="上移"
+                  @click.stop="movePanel(mod.id, -1)"
+                >↑</button>
+                <button
+                  type="button"
+                  class="si-layout-menu__move"
+                  :disabled="layoutSaving || index === orderedModules.length - 1"
+                  :aria-label="'下移' + mod.label"
+                  title="下移"
+                  @click.stop="movePanel(mod.id, 1)"
+                >↓</button>
+              </div>
             </li>
             <li class="si-layout-menu__divider" role="separator"></li>
             <li role="none">
@@ -145,11 +163,16 @@
       />
 
       <template v-else>
+      <div
+        class="si-dashboard__modules"
+        :class="{ 'si-dashboard__modules--custom': !panelOrderIsDefault }"
+      >
       <!-- KPI 卡片 -->
       <section
         v-if="panelVisible('kpi')"
         class="si-dashboard__kpis"
         :class="{ 'is-alert': leadKpi.alert }"
+        :style="{ order: panelOrder('kpi') }"
         aria-label="关键指标"
       >
         <button
@@ -188,7 +211,7 @@
         <!-- 第一行：摘要 + 采集器 + 数据库 + 缓存 -->
         <div v-if="showMetaRow" class="si-overview__row si-overview__row--meta">
           <!-- 时段摘要卡片 -->
-          <div v-if="panelVisible('summary')" class="si-overview__panel si-overview__panel--summary">
+          <div v-if="panelVisible('summary')" class="si-overview__panel si-overview__panel--summary" :style="{ order: panelOrder('summary') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><Calendar /></el-icon>时段摘要</span>
               <div class="si-overview__head-actions">
@@ -219,7 +242,7 @@
           </div>
 
           <!-- 采集器状态卡片 -->
-          <div v-if="panelVisible('collector') && collectorStats" class="si-overview__panel">
+          <div v-if="panelVisible('collector') && collectorStats" class="si-overview__panel" :style="{ order: panelOrder('collector') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><Coin /></el-icon>Collector</span>
               <el-button size="small" @click="goTopology()">拓扑</el-button>
@@ -235,7 +258,7 @@
           </div>
 
           <!-- 数据库卡片 -->
-          <div v-if="panelVisible('jdbc')" class="si-overview__panel">
+          <div v-if="panelVisible('jdbc')" class="si-overview__panel" :style="{ order: panelOrder('jdbc') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><Coin /></el-icon>数据库</span>
               <el-button link type="primary" size="small" @click="goJdbc()">打开</el-button>
@@ -254,7 +277,7 @@
           </div>
 
           <!-- 缓存卡片 -->
-          <div v-if="panelVisible('redis')" class="si-overview__panel">
+          <div v-if="panelVisible('redis')" class="si-overview__panel" :style="{ order: panelOrder('redis') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><Box /></el-icon>缓存</span>
               <el-button link type="primary" size="small" @click="goRedis()">打开</el-button>
@@ -275,7 +298,7 @@
 
         <!-- 第二行：服务健康 / 慢服务 / 异常 / 热点依赖 / 错误预算（可见项均分整行） -->
         <div v-if="showDataRow" class="si-overview__row si-overview__row--data">
-          <div v-if="panelVisible('service-health')" class="si-overview__panel">
+          <div v-if="panelVisible('service-health')" class="si-overview__panel" :style="{ order: panelOrder('service-health') }">
             <div class="si-overview__head">
               <span>
                 <el-icon class="me-2"><FirstAidKit /></el-icon>服务健康
@@ -304,7 +327,7 @@
             </div>
           </div>
 
-          <div v-if="panelVisible('slow-services')" class="si-overview__panel">
+          <div v-if="panelVisible('slow-services')" class="si-overview__panel" :style="{ order: panelOrder('slow-services') }">
             <div class="si-overview__head">
               <span>慢服务 <PercentileHelp /> <em v-if="rollupHint">· 分钟汇总</em></span>
               <el-button link type="primary" size="small" @click="goSlowTraces()">更多</el-button>
@@ -324,7 +347,7 @@
             <div v-else class="si-dashboard__rail-empty">{{ emptyInRangeShort(hours, '延迟样本') }}</div>
           </div>
 
-          <div v-if="panelVisible('error-services')" class="si-overview__panel">
+          <div v-if="panelVisible('error-services')" class="si-overview__panel" :style="{ order: panelOrder('error-services') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><WarningFilled /></el-icon>异常服务 <em v-if="rollupHint">· 分钟汇总</em></span>
               <el-button type="danger" plain size="small" @click="goErrors">错误分析</el-button>
@@ -343,7 +366,7 @@
             <div v-else class="si-dashboard__rail-empty">当前时间窗无异常服务</div>
           </div>
 
-          <div v-if="panelVisible('hot-dependencies')" class="si-overview__panel">
+          <div v-if="panelVisible('hot-dependencies')" class="si-overview__panel" :style="{ order: panelOrder('hot-dependencies') }">
             <div class="si-overview__head">
               <span>热点依赖 TOP {{ Math.min(6, hotDependencies.length) }}</span>
               <el-button link type="primary" size="small" @click="goTopology()">拓扑图</el-button>
@@ -375,7 +398,7 @@
             </div>
           </div>
 
-          <div v-if="showSloPanel" class="si-overview__panel si-overview__panel--slo">
+          <div v-if="showSloPanel" class="si-overview__panel si-overview__panel--slo" :style="{ order: panelOrder('slo-budget') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><Target /></el-icon>错误预算</span>
               <el-button size="small" @click="goSloSettings">设置</el-button>
@@ -400,14 +423,14 @@
 
         <!-- 图表行：仅当有健康分布 / Sankey / 漏斗时展示 -->
         <div v-if="showChartsRow" class="si-overview__row si-overview__row--charts">
-          <div v-if="panelVisible('health-donut')" class="si-overview__panel si-overview__panel--donut">
+          <div v-if="panelVisible('health-donut')" class="si-overview__panel si-overview__panel--donut" :style="{ order: panelOrder('health-donut') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><PieChart /></el-icon>健康状态分布</span>
             </div>
             <div ref="healthDonutChartEl" class="si-overview__donut-canvas"></div>
           </div>
 
-          <div v-if="panelVisible('sankey')" class="si-overview__panel si-overview__panel--sankey">
+          <div v-if="panelVisible('sankey')" class="si-overview__panel si-overview__panel--sankey" :style="{ order: panelOrder('sankey') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><Share /></el-icon>调用链路流向</span>
               <el-button link type="primary" size="small" @click="goTopology()">拓扑图</el-button>
@@ -418,7 +441,7 @@
             <div v-else ref="sankeyChartEl" class="si-overview__sankey-canvas"></div>
           </div>
 
-          <div v-if="panelVisible('error-funnel')" class="si-overview__panel si-overview__panel--funnel">
+          <div v-if="panelVisible('error-funnel')" class="si-overview__panel si-overview__panel--funnel" :style="{ order: panelOrder('error-funnel') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><Filter /></el-icon>错误处理漏斗</span>
             </div>
@@ -435,7 +458,7 @@
           class="si-overview__row si-overview__row--bottom"
           :class="{ 'si-overview__row--single': !(panelVisible('recent-traces') && panelVisible('service-rank')) }"
         >
-          <div v-if="panelVisible('recent-traces')" class="si-overview__panel si-overview__panel--traces">
+          <div v-if="panelVisible('recent-traces')" class="si-overview__panel si-overview__panel--traces" :style="{ order: panelOrder('recent-traces') }">
             <div class="si-overview__head">
               <span><el-icon class="me-2"><List /></el-icon>最近请求</span>
               <el-button size="small" @click="goTraces()">全部链路</el-button>
@@ -464,7 +487,7 @@
             </ul>
           </div>
 
-          <div v-if="panelVisible('service-rank')" class="si-overview__panel si-overview__panel--rank">
+          <div v-if="panelVisible('service-rank')" class="si-overview__panel si-overview__panel--rank" :style="{ order: panelOrder('service-rank') }">
             <div class="si-overview__head">
               <span>请求排名</span>
               <el-button type="primary" plain size="small" @click="refreshServiceRankChart">
@@ -486,6 +509,7 @@
           </div>
         </div>
       </section>
+      </div>
       </template>
     </div>
   </div>
@@ -646,13 +670,13 @@ function mergeLayoutWithCatalog(raw: DashboardLayout | null | undefined): Dashbo
     ? raw!.panels.map((p) => ({ ...p }))
     : []
   const byId = new Map(panels.map((p) => [p.id, p]))
-  for (const mod of PANEL_CATALOG) {
+  for (const [index, mod] of PANEL_CATALOG.entries()) {
     if (!byId.has(mod.id)) {
       panels.push({
         id: mod.id,
         type: mod.type,
         x: 0,
-        y: 0,
+        y: index,
         w: 1,
         h: 1,
         visible: true
@@ -661,8 +685,27 @@ function mergeLayoutWithCatalog(raw: DashboardLayout | null | undefined): Dashbo
   }
   return {
     templateId: raw?.templateId,
-    panels
+    panels: normalizePanelOrder(panels)
   }
+}
+
+/**
+ * 按已存 y / x 排出模块顺序，再写成连续的 y，便于上移下移。
+ */
+function normalizePanelOrder(panels: DashboardPanel[]): DashboardPanel[] {
+  const catalogIndex = (id: string) => {
+    const i = PANEL_CATALOG.findIndex((mod) => mod.id === id)
+    return i < 0 ? 999 : i
+  }
+  return [...panels]
+    .sort((a, b) => {
+      const dy = (Number(a.y) || 0) - (Number(b.y) || 0)
+      if (dy) return dy
+      const dx = (Number(a.x) || 0) - (Number(b.x) || 0)
+      if (dx) return dx
+      return catalogIndex(a.id) - catalogIndex(b.id)
+    })
+    .map((panel, index) => ({ ...panel, y: index }))
 }
 
 function cacheLayoutLocally(next: DashboardLayout) {
@@ -739,6 +782,33 @@ const showOverviewSection = computed(() =>
   || showChartsRow.value
   || showBottomRow.value
 )
+
+/** 当前模块顺序；无布局时按目录默认顺序 */
+const orderedModules = computed(() => {
+  const panels = layout.value?.panels
+  if (!layoutControlsEnabled.value || !panels?.length) {
+    return [...PANEL_CATALOG]
+  }
+  const rank = new Map(panels.map((panel, index) => [panel.id, Number.isFinite(panel.y) ? panel.y : index]))
+  return [...PANEL_CATALOG].sort((a, b) => {
+    const ay = rank.has(a.id) ? rank.get(a.id)! : 999
+    const by = rank.has(b.id) ? rank.get(b.id)! : 999
+    if (ay !== by) return ay - by
+    return PANEL_CATALOG.findIndex((mod) => mod.id === a.id) - PANEL_CATALOG.findIndex((mod) => mod.id === b.id)
+  })
+})
+
+const panelOrderIsDefault = computed(() =>
+  orderedModules.value.every((mod, index) => mod.id === PANEL_CATALOG[index].id)
+)
+
+/**
+ * 面板在仪表盘上的绘制顺序。
+ */
+function panelOrder(id: string): number {
+  const index = orderedModules.value.findIndex((mod) => mod.id === id)
+  return index < 0 ? 999 : index
+}
 
 const soloProfile = computed(() => {
   const name = services.value[0] || ''
@@ -1710,6 +1780,43 @@ const togglePanelVisible = async (id: string) => {
   syncCharts()
 }
 
+/**
+ * 把模块上移或下移一格，并记住顺序。
+ */
+const movePanel = async (id: string, delta: number) => {
+  const ids = orderedModules.value.map((mod) => mod.id)
+  const from = ids.indexOf(id)
+  const to = from + delta
+  if (from < 0 || to < 0 || to >= ids.length) return
+  const swapped = ids[from]
+  ids[from] = ids[to]
+  ids[to] = swapped
+  const base = layout.value
+    ? mergeLayoutWithCatalog(layout.value)
+    : mergeLayoutWithCatalog(DEFAULT_OVERVIEW_LAYOUT)
+  const byId = new Map(base.panels.map((panel) => [panel.id, panel]))
+  const panels = ids.map((panelId, index) => {
+    const panel = byId.get(panelId)
+    return panel
+      ? { ...panel, y: index, x: 0 }
+      : {
+          id: panelId,
+          type: PANEL_CATALOG.find((mod) => mod.id === panelId)?.type || panelId,
+          x: 0,
+          y: index,
+          w: 1,
+          h: 1,
+          visible: true
+        }
+  })
+  await persistLayout({
+    templateId: 'custom',
+    panels
+  })
+  await nextTick()
+  syncCharts()
+}
+
 const applyTemplate = async (tpl: DashboardTemplate) => {
   closeLayoutMenu()
   if (!tpl?.layout?.panels?.length) return
@@ -1929,10 +2036,42 @@ onUnmounted(() => {
   color: var(--si-muted);
 }
 
+.si-layout-menu__row {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding-right: 0.4rem;
+}
+
 .si-layout-menu__item--toggle {
+  flex: 1 1 auto;
   flex-direction: row;
   align-items: center;
   gap: 0.5rem;
+}
+
+.si-layout-menu__move {
+  flex: 0 0 auto;
+  width: 1.55rem;
+  height: 1.55rem;
+  padding: 0;
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--si-ink);
+  font-size: 0.75rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.si-layout-menu__move:hover:not(:disabled) {
+  border-color: rgba(0, 184, 212, 0.45);
+  color: var(--si-brand);
+}
+
+.si-layout-menu__move:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .si-layout-menu__check {
@@ -2711,6 +2850,44 @@ onUnmounted(() => {
   .si-infra {
     grid-template-columns: 1fr;
   }
+}
+
+.si-dashboard__modules {
+  display: contents;
+}
+
+.si-dashboard__modules--custom {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0.5rem;
+  min-height: 0;
+  overflow: auto;
+}
+
+.si-dashboard__modules--custom > .si-dashboard__kpis {
+  flex: 1 1 100%;
+}
+
+.si-dashboard__modules--custom .si-overview,
+.si-dashboard__modules--custom .si-overview__row {
+  display: contents;
+}
+
+.si-dashboard__modules--custom .si-overview__row > .si-overview__panel {
+  flex: 1 1 16rem;
+  min-width: 14rem;
+  min-height: 10rem;
+  max-width: 100%;
+}
+
+.si-dashboard__modules--custom .si-overview__row > .si-overview__panel--summary,
+.si-dashboard__modules--custom .si-overview__row > .si-overview__panel--traces,
+.si-dashboard__modules--custom .si-overview__row > .si-overview__panel--sankey {
+  flex: 1 1 28rem;
+  min-width: min(28rem, 100%);
+  min-height: 12rem;
 }
 
 .si-overview {
