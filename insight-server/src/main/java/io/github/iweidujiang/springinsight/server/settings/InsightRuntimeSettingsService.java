@@ -21,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -271,6 +272,131 @@ public class InsightRuntimeSettingsService {
             }
         }
         return List.copyOf(out);
+    }
+
+    /** 已存筛选最多条数 */
+    static final int MAX_TRACE_SAVED_FILTERS = 20;
+    private static final int MAX_TRACE_SAVED_FILTER_NAME = 40;
+    private static final int MAX_TRACE_SAVED_FILTER_SERVICE = 120;
+    private static final int MAX_TRACE_SAVED_FILTER_PATH = 200;
+    private static final Set<String> TRACE_SAVED_FILTER_STATUSES = Set.of("all", "error", "ok");
+
+    /**
+     * 当前已存筛选；未保存过时为空列表。
+     *
+     * @return 筛选副本
+     */
+    public List<TraceSavedFilter> getTraceSavedFilters() {
+        return copyTraceSavedFilters(normalizeTraceSavedFilters(current.get().getTraceSavedFilters()));
+    }
+
+    /**
+     * @return 上次套用的已存筛选 ID；没有则为空串
+     */
+    public String getLastTraceSavedFilterId() {
+        String id = current.get().getLastTraceSavedFilterId();
+        if (id == null || id.isBlank()) {
+            return "";
+        }
+        String trimmed = id.trim();
+        boolean exists = getTraceSavedFilters().stream().anyMatch(f -> trimmed.equals(f.getId()));
+        return exists ? trimmed : "";
+    }
+
+    /**
+     * 校验并持久化已存筛选。
+     *
+     * @param filters        客户端提交的列表
+     * @param lastAppliedId  上次套用的 ID；空表示不自动套用
+     * @return 保存后的筛选副本
+     */
+    public List<TraceSavedFilter> updateTraceSavedFilters(List<TraceSavedFilter> filters, String lastAppliedId) {
+        List<TraceSavedFilter> normalized = normalizeTraceSavedFilters(filters);
+        String requestedLastId = lastAppliedId == null ? "" : lastAppliedId.trim();
+        String lastId = requestedLastId;
+        if (!requestedLastId.isEmpty()
+                && normalized.stream().noneMatch(f -> requestedLastId.equals(f.getId()))) {
+            lastId = "";
+        }
+        InsightRuntimeSettings merged = deepCopy(current.get());
+        merged.setTraceSavedFilters(copyTraceSavedFilters(normalized));
+        merged.setLastTraceSavedFilterId(lastId);
+        store.save(merged);
+        current.set(merged);
+        return copyTraceSavedFilters(normalized);
+    }
+
+    /**
+     * 丢掉空名称，补齐 ID，并限制条数与字段长度。
+     *
+     * @param filters 原始列表
+     * @return 规范化后的列表
+     */
+    static List<TraceSavedFilter> normalizeTraceSavedFilters(List<TraceSavedFilter> filters) {
+        if (filters == null || filters.isEmpty()) {
+            return List.of();
+        }
+        List<TraceSavedFilter> out = new ArrayList<>();
+        Set<String> seenIds = new HashSet<>();
+        for (TraceSavedFilter raw : filters) {
+            if (raw == null) {
+                continue;
+            }
+            String name = clip(raw.getName(), MAX_TRACE_SAVED_FILTER_NAME);
+            if (name.isEmpty()) {
+                continue;
+            }
+            TraceSavedFilter copy = new TraceSavedFilter();
+            String id = clip(raw.getId(), 64);
+            if (id.isEmpty() || !seenIds.add(id)) {
+                id = UUID.randomUUID().toString().replace("-", "");
+                seenIds.add(id);
+            }
+            copy.setId(id);
+            copy.setName(name);
+            copy.setService(clip(raw.getService(), MAX_TRACE_SAVED_FILTER_SERVICE));
+            String status = raw.getStatus() == null ? "all" : raw.getStatus().trim();
+            copy.setStatus(TRACE_SAVED_FILTER_STATUSES.contains(status) ? status : "all");
+            copy.setMinDurationMs(Math.max(0, raw.getMinDurationMs()));
+            copy.setPathPrefix(clip(raw.getPathPrefix(), MAX_TRACE_SAVED_FILTER_PATH));
+            out.add(copy);
+            if (out.size() >= MAX_TRACE_SAVED_FILTERS) {
+                break;
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static List<TraceSavedFilter> copyTraceSavedFilters(List<TraceSavedFilter> filters) {
+        if (filters == null || filters.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<TraceSavedFilter> out = new ArrayList<>();
+        for (TraceSavedFilter src : filters) {
+            if (src == null) {
+                continue;
+            }
+            TraceSavedFilter copy = new TraceSavedFilter();
+            copy.setId(src.getId() == null ? "" : src.getId());
+            copy.setName(src.getName() == null ? "" : src.getName());
+            copy.setService(src.getService() == null ? "" : src.getService());
+            copy.setStatus(src.getStatus() == null ? "all" : src.getStatus());
+            copy.setMinDurationMs(src.getMinDurationMs());
+            copy.setPathPrefix(src.getPathPrefix() == null ? "" : src.getPathPrefix());
+            out.add(copy);
+        }
+        return out;
+    }
+
+    private static String clip(String raw, int max) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.trim();
+        if (text.length() <= max) {
+            return text;
+        }
+        return text.substring(0, max);
     }
 
     /**
@@ -960,6 +1086,10 @@ public class InsightRuntimeSettingsService {
         if (s.getTraceListColumns() != null) {
             c.setTraceListColumns(new ArrayList<>(s.getTraceListColumns()));
         }
+        if (s.getTraceSavedFilters() != null) {
+            c.setTraceSavedFilters(copyTraceSavedFilters(s.getTraceSavedFilters()));
+        }
+        c.setLastTraceSavedFilterId(s.getLastTraceSavedFilterId());
         if (s.getRedaction() != null) {
             c.setRedaction(copyRedaction(s.getRedaction()));
         }

@@ -37,6 +37,14 @@ public class InsightRuntimeSettings {
      */
     private List<String> traceListColumns;
     /**
+     * 链路列表已存筛选。缺省为 null，表示还没有保存过。
+     */
+    private List<TraceSavedFilter> traceSavedFilters;
+    /**
+     * 上次套用的已存筛选 ID。缺省为 null / 空，表示回来时不自动套用。
+     */
+    private String lastTraceSavedFilterId;
+    /**
      * 控制台预览与导出共用的脱敏开关。缺省为 null，表示使用内置默认（SQL / Redis 打码，消息目的地保留）。
      */
     private RedactionSettings redaction;

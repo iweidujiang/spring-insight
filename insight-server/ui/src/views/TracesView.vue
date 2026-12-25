@@ -115,6 +115,42 @@
             </el-button>
           </div>
         </div>
+        <div class="si-filter-bar__field si-filter-bar__field--saved">
+          <label for="saved-filter-select" class="si-filter-bar__label">已存筛选</label>
+          <div class="si-saved-filters">
+            <el-select
+              id="saved-filter-select"
+              v-model="selectedSavedFilterId"
+              clearable
+              placeholder="选择后恢复"
+              :disabled="savedFiltersLoading"
+              @change="onSavedFilterSelect"
+            >
+              <el-option
+                v-for="item in savedFilters"
+                :key="item.id"
+                :label="item.name"
+                :value="item.id"
+              />
+            </el-select>
+            <el-button
+              size="small"
+              :disabled="!canWriteSavedFilters || savedFiltersSaving"
+              :title="canWriteSavedFilters ? '保存当前服务、状态、耗时和路径' : '只读账号不能保存筛选'"
+              @click="saveCurrentFilter"
+            >
+              保存筛选
+            </el-button>
+            <el-button
+              size="small"
+              :disabled="!canWriteSavedFilters || !selectedSavedFilterId || savedFiltersSaving"
+              title="删除当前选中的已存筛选"
+              @click="deleteSelectedSavedFilter"
+            >
+              删除
+            </el-button>
+          </div>
+        </div>
       </template>
     </SiFilterBar>
 
@@ -251,7 +287,9 @@
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { Download, Clock, Search, Refresh, Grid, CopyDocument, InfoFilled, Link, Operation } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus'
 import { ApiService } from '../services/ApiService'
+import { isViewer } from '../services/AuthService'
 import SiAlert from '../components/SiAlert.vue'
 import SiDataTable from '../components/SiDataTable.vue'
 import SiEmpty from '../components/SiEmpty.vue'
@@ -314,10 +352,28 @@ const visibleColumnKeys = ref<string[]>([...DEFAULT_TRACE_COLUMNS])
 const columnsLoading = ref(false)
 const columnsSaving = ref(false)
 
+type SavedTraceFilter = {
+  id: string
+  name: string
+  service: string
+  status: string
+  minDurationMs: number
+  pathPrefix: string
+}
+
+const savedFilters = ref<SavedTraceFilter[]>([])
+const selectedSavedFilterId = ref('')
+const lastAppliedSavedFilterId = ref('')
+const savedFiltersLoading = ref(false)
+const savedFiltersSaving = ref(false)
+const canWriteSavedFilters = computed(() => !isViewer())
+
 let timeInterval: number | null = null
 let copyTimer: number | null = null
 let refreshTimer: number | null = null
 let syncingFromRoute = false
+let applyingSavedFilter = false
+let syncingSavedFilterSelect = false
 
 const formatTime = (timestamp: number) => {
   if (!timestamp) return '-'
@@ -519,7 +575,198 @@ const loadData = async () => {
 
 const onFilterChange = async () => {
   if (!syncingFromRoute) syncQueryToRoute()
+  if (!applyingSavedFilter) {
+    await clearLastAppliedIfManualChange()
+  }
   await loadData()
+}
+
+const routeHasExplicitTraceFilters = () => {
+  const q = route.query
+  return 'status' in q || 'minDurationMs' in q || 'pathPrefix' in q || 'q' in q
+}
+
+const persistSavedFilters = async (next: SavedTraceFilter[], lastAppliedId: string) => {
+  if (!canWriteSavedFilters.value) return
+  savedFiltersSaving.value = true
+  try {
+    const saved = await ApiService.saveTraceSavedFilters(next, lastAppliedId)
+    savedFilters.value = saved.filters
+    lastAppliedSavedFilterId.value = saved.lastAppliedId
+  } finally {
+    savedFiltersSaving.value = false
+  }
+}
+
+const loadSavedFilters = async () => {
+  savedFiltersLoading.value = true
+  try {
+    const res = await ApiService.getTraceSavedFilters()
+    savedFilters.value = res.filters
+    lastAppliedSavedFilterId.value = res.lastAppliedId
+  } catch (error) {
+    console.error('加载已存筛选失败:', error)
+    savedFilters.value = []
+    lastAppliedSavedFilterId.value = ''
+  } finally {
+    savedFiltersLoading.value = false
+  }
+}
+
+const currentMatchesSavedFilter = (item: SavedTraceFilter) =>
+  (selectedService.value || '') === (item.service || '') &&
+  statusFilter.value === (item.status || 'all') &&
+  minDurationMs.value === (item.minDurationMs || 0) &&
+  pathPrefix.value.trim() === (item.pathPrefix || '').trim()
+
+const applySavedFilter = async (item: SavedTraceFilter, persistLast: boolean) => {
+  applyingSavedFilter = true
+  syncingSavedFilterSelect = true
+  selectedService.value = item.service || ''
+  statusFilter.value = item.status === 'error' || item.status === 'ok' ? item.status : 'all'
+  minDurationMs.value = item.minDurationMs > 0 ? item.minDurationMs : 0
+  pathPrefix.value = item.pathPrefix || ''
+  selectedSavedFilterId.value = item.id
+  lastAppliedSavedFilterId.value = item.id
+  syncingSavedFilterSelect = false
+  try {
+    if (persistLast) {
+      await persistSavedFilters(savedFilters.value, item.id)
+    }
+    await onFilterChange()
+  } finally {
+    applyingSavedFilter = false
+  }
+}
+
+const maybeRestoreLastSavedFilter = async () => {
+  if (routeHasExplicitTraceFilters()) {
+    const matched = savedFilters.value.find((item) => currentMatchesSavedFilter(item))
+    if (matched) {
+      syncingSavedFilterSelect = true
+      selectedSavedFilterId.value = matched.id
+      syncingSavedFilterSelect = false
+    }
+    return false
+  }
+  const last = savedFilters.value.find((item) => item.id === lastAppliedSavedFilterId.value)
+  if (!last) return false
+  await applySavedFilter(last, false)
+  return true
+}
+
+const onSavedFilterSelect = async (id: string) => {
+  if (syncingSavedFilterSelect) return
+  if (!id) {
+    selectedSavedFilterId.value = ''
+    return
+  }
+  const item = savedFilters.value.find((row) => row.id === id)
+  if (!item) return
+  await applySavedFilter(item, true)
+}
+
+const defaultSavedFilterName = () => {
+  const parts: string[] = []
+  if (selectedService.value) parts.push(selectedService.value)
+  if (statusFilter.value === 'error') parts.push('仅异常')
+  else if (statusFilter.value === 'ok') parts.push('仅成功')
+  if (minDurationMs.value >= 1000) parts.push(`≥${minDurationMs.value / 1000}s`)
+  else if (minDurationMs.value > 0) parts.push(`≥${minDurationMs.value}ms`)
+  if (pathPrefix.value.trim()) parts.push(pathPrefix.value.trim())
+  return parts.join(' · ') || '当前筛选'
+}
+
+const saveCurrentFilter = async () => {
+  if (!canWriteSavedFilters.value || savedFiltersSaving.value) return
+  try {
+    const { value } = await ElMessageBox.prompt('给这组筛选起个名字，之后可以一键恢复。', '保存筛选', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: defaultSavedFilterName(),
+      inputPattern: /\S+/,
+      inputErrorMessage: '名称不能为空'
+    })
+    const name = String(value || '').trim()
+    if (!name) return
+    const next: SavedTraceFilter = {
+      id: crypto.randomUUID().replace(/-/g, ''),
+      name,
+      service: selectedService.value || '',
+      status: statusFilter.value || 'all',
+      minDurationMs: minDurationMs.value || 0,
+      pathPrefix: pathPrefix.value.trim()
+    }
+    const list = [...savedFilters.value.filter((item) => item.name !== name), next]
+    await persistSavedFilters(list, next.id)
+    syncingSavedFilterSelect = true
+    selectedSavedFilterId.value = next.id
+    syncingSavedFilterSelect = false
+    copyHint.value = `已保存筛选「${name}」`
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => {
+      copyHint.value = ''
+    }, 2800)
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    console.error('保存筛选失败:', error)
+    copyHint.value = '保存筛选失败'
+  }
+}
+
+const deleteSelectedSavedFilter = async () => {
+  const id = selectedSavedFilterId.value
+  if (!canWriteSavedFilters.value || !id || savedFiltersSaving.value) return
+  const item = savedFilters.value.find((row) => row.id === id)
+  try {
+    await ElMessageBox.confirm(
+      item ? `删除已存筛选「${item.name}」？` : '删除当前已存筛选？',
+      '删除筛选',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    )
+    const next = savedFilters.value.filter((row) => row.id !== id)
+    const last = lastAppliedSavedFilterId.value === id ? '' : lastAppliedSavedFilterId.value
+    await persistSavedFilters(next, last)
+    syncingSavedFilterSelect = true
+    selectedSavedFilterId.value = ''
+    syncingSavedFilterSelect = false
+    copyHint.value = '已删除筛选'
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => {
+      copyHint.value = ''
+    }, 2200)
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    console.error('删除筛选失败:', error)
+    copyHint.value = '删除筛选失败'
+  }
+}
+
+const clearLastAppliedIfManualChange = async () => {
+  if (!lastAppliedSavedFilterId.value) {
+    if (selectedSavedFilterId.value) {
+      const current = savedFilters.value.find((item) => item.id === selectedSavedFilterId.value)
+      if (!current || !currentMatchesSavedFilter(current)) {
+        syncingSavedFilterSelect = true
+        selectedSavedFilterId.value = ''
+        syncingSavedFilterSelect = false
+      }
+    }
+    return
+  }
+  const last = savedFilters.value.find((item) => item.id === lastAppliedSavedFilterId.value)
+  if (last && currentMatchesSavedFilter(last)) return
+  lastAppliedSavedFilterId.value = ''
+  syncingSavedFilterSelect = true
+  selectedSavedFilterId.value = ''
+  syncingSavedFilterSelect = false
+  if (canWriteSavedFilters.value) {
+    try {
+      await persistSavedFilters(savedFilters.value, '')
+    } catch (error) {
+      console.error('清除上次套用的筛选失败:', error)
+    }
+  }
 }
 
 const loadServices = async () => {
@@ -538,6 +785,7 @@ const resetFilters = () => {
   minDurationMs.value = 0
   pathPrefix.value = ''
   query.value = ''
+  selectedSavedFilterId.value = ''
   onFilterChange()
 }
 
@@ -657,11 +905,13 @@ const setupAutoRefresh = () => {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   applyRouteQuery()
   loadServices()
   loadColumnPrefs()
-  loadData()
+  await loadSavedFilters()
+  const restored = await maybeRestoreLastSavedFilter()
+  if (!restored) await loadData()
   updateCurrentTime()
   timeInterval = window.setInterval(updateCurrentTime, 1000)
 })
@@ -698,6 +948,18 @@ onUnmounted(() => {
 .si-filter-bar__search-group {
   display: flex;
   gap: 0.5rem;
+}
+
+.si-saved-filters {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 16rem;
+}
+
+.si-saved-filters :deep(.el-select) {
+  min-width: 10rem;
+  flex: 1 1 10rem;
 }
 
 .si-trace-empty-hint {

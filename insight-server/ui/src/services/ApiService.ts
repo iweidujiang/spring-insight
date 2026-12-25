@@ -1221,6 +1221,67 @@ export class ApiService {
     return Array.isArray(raw?.columns) ? raw.columns.map((x: unknown) => String(x)) : columns
   }
 
+  /** 链路列表已存筛选；未保存过时为空 */
+  static async getTraceSavedFilters(): Promise<{
+    filters: Array<{
+      id: string
+      name: string
+      service: string
+      status: string
+      minDurationMs: number
+      pathPrefix: string
+    }>
+    lastAppliedId: string
+  }> {
+    const raw = await requestWithDefault<any>('/traces/saved-filters', { filters: [], lastAppliedId: '' })
+    const filters = Array.isArray(raw?.filters)
+      ? raw.filters.map((item: any) => ({
+          id: String(item?.id || ''),
+          name: String(item?.name || ''),
+          service: String(item?.service || ''),
+          status: String(item?.status || 'all'),
+          minDurationMs: Number(item?.minDurationMs) > 0 ? Number(item.minDurationMs) : 0,
+          pathPrefix: String(item?.pathPrefix || '')
+        }))
+      : []
+    return {
+      filters,
+      lastAppliedId: typeof raw?.lastAppliedId === 'string' ? raw.lastAppliedId : ''
+    }
+  }
+
+  /** 保存链路列表已存筛选到运行时设置 */
+  static async saveTraceSavedFilters(
+    filters: Array<{
+      id: string
+      name: string
+      service: string
+      status: string
+      minDurationMs: number
+      pathPrefix: string
+    }>,
+    lastAppliedId: string
+  ): Promise<{
+    filters: Array<{
+      id: string
+      name: string
+      service: string
+      status: string
+      minDurationMs: number
+      pathPrefix: string
+    }>
+    lastAppliedId: string
+  }> {
+    const raw = await request<any>('/traces/saved-filters', {
+      method: 'PUT',
+      data: { filters, lastAppliedId }
+    })
+    return {
+      filters: Array.isArray(raw?.filters) ? raw.filters : filters,
+      lastAppliedId: typeof raw?.lastAppliedId === 'string' ? raw.lastAppliedId : lastAppliedId
+    }
+  }
+
   /** AI 地基：单条 Trace 脱敏 Context（schemaVersion=1） */
   static async getTraceContext(traceId: string): Promise<any | null> {
     try {
