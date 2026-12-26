@@ -4,14 +4,31 @@
       <template #description>
         点进某个服务可查看 KPI、依赖、最近链路与 JVM 运行时曲线。
       </template>
-      <SiFilterBar
-        v-model:window="observationWindow"
-        :show-service="false"
-        :loading="loading"
-        hours-id="services-hours"
-        @window-change="onWindowChange"
-        @refresh="load"
-      />
+      <div class="si-services__toolbar">
+        <SiFilterBar
+          v-model:window="observationWindow"
+          :show-service="false"
+          :loading="loading"
+          hours-id="services-hours"
+          @window-change="onWindowChange"
+          @refresh="load"
+        />
+        <div class="si-services__sort">
+          <label for="services-sort" class="si-services__sort-label">排序</label>
+          <el-select
+            id="services-sort"
+            v-model="sortKey"
+            size="small"
+            class="si-services__sort-select"
+            @change="onSortChange"
+          >
+            <el-option label="请求量" value="spans" />
+            <el-option label="错误率" value="errorRate" />
+            <el-option label="耗时" value="p95" />
+            <el-option label="沉默优先" value="silence" />
+          </el-select>
+        </div>
+      </div>
     </SiPageHeader>
 
     <SiAlert v-if="loadError" tone="danger" class="si-services__alert">{{ loadError }}</SiAlert>
@@ -28,7 +45,7 @@
       <section v-else class="si-services__panel" aria-label="服务列表">
         <SiDataTable
           class="si-services__table"
-          :rows="rows"
+          :rows="sortedRows"
           :columns="columns"
           row-key="serviceName"
           clickable
@@ -96,6 +113,11 @@ type ServiceRow = {
   rollup?: boolean
 }
 
+type ServiceSort = 'spans' | 'errorRate' | 'p95' | 'silence'
+
+const SERVICE_SORT_KEY = 'si.ui.services.sort'
+const SERVICE_SORTS: readonly ServiceSort[] = ['spans', 'errorRate', 'p95', 'silence']
+
 const route = useRoute()
 const router = useRouter()
 
@@ -104,11 +126,73 @@ const hours = computed(() => windowHours(observationWindow.value))
 const loading = ref(true)
 const loadError = ref('')
 const rows = ref<ServiceRow[]>([])
+const sortKey = ref<ServiceSort>('spans')
+const sortedRows = computed(() => sortServiceRows(rows.value, sortKey.value))
 const rollupHint = computed(() =>
   rows.value.some((row) => row.rollup)
     ? '这一页的次数、错误和 p95 来自分钟汇总，不是逐条链路。'
     : ''
 )
+
+const readStoredSort = (): ServiceSort => {
+  try {
+    const raw = localStorage.getItem(SERVICE_SORT_KEY)
+    if (raw && (SERVICE_SORTS as readonly string[]).includes(raw)) {
+      return raw as ServiceSort
+    }
+  } catch {
+    /* ignore */
+  }
+  return 'spans'
+}
+
+const persistSort = (value: ServiceSort) => {
+  try {
+    localStorage.setItem(SERVICE_SORT_KEY, value)
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+const resolveSort = (query: typeof route.query): ServiceSort => {
+  const raw = query.sort
+  if (typeof raw === 'string' && (SERVICE_SORTS as readonly string[]).includes(raw)) {
+    return raw as ServiceSort
+  }
+  return readStoredSort()
+}
+
+const presenceRank = (presence: string) => {
+  const p = String(presence || '').toLowerCase()
+  if (p === 'stale') return 0
+  if (p === 'online') return 1
+  return 2
+}
+
+const sortServiceRows = (list: ServiceRow[], key: ServiceSort) => {
+  const copy = list.slice()
+  copy.sort((a, b) => {
+    if (key === 'errorRate') {
+      const d = b.errorRate - a.errorRate
+      if (d !== 0) return d
+      const e = b.errorCount - a.errorCount
+      if (e !== 0) return e
+    } else if (key === 'p95') {
+      const d = b.p95Ms - a.p95Ms
+      if (d !== 0) return d
+      const e = b.avgMs - a.avgMs
+      if (e !== 0) return e
+    } else if (key === 'silence') {
+      const d = presenceRank(a.presence) - presenceRank(b.presence)
+      if (d !== 0) return d
+    } else {
+      const d = b.spanCount - a.spanCount
+      if (d !== 0) return d
+    }
+    return a.serviceName.localeCompare(b.serviceName)
+  })
+  return copy
+}
 
 const columns: SiColumn<ServiceRow>[] = [
   {
@@ -146,15 +230,24 @@ const columns: SiColumn<ServiceRow>[] = [
 
 const syncQueryToRoute = () => {
   persistWindow(observationWindow.value)
+  persistSort(sortKey.value)
   router.replace({
     path: route.path,
-    query: mergeQuery(route.query, windowQueryPatch(observationWindow.value))
+    query: mergeQuery(route.query, {
+      ...windowQueryPatch(observationWindow.value),
+      sort: sortKey.value === 'spans' ? null : sortKey.value
+    })
   })
 }
 
 const onWindowChange = () => {
   syncQueryToRoute()
   load()
+}
+
+const onSortChange = () => {
+  persistSort(sortKey.value)
+  syncQueryToRoute()
 }
 
 const navWindowQuery = () =>
@@ -231,7 +324,6 @@ const load = async () => {
         }
       })
       .filter((row) => row.serviceName)
-      .sort((a, b) => b.spanCount - a.spanCount)
 
     if (mapped.length > 0) {
       rows.value = mapped
@@ -240,7 +332,6 @@ const load = async () => {
     } else if (presenceRows.length > 0) {
       rows.value = presenceRows
         .slice()
-        .sort((a, b) => a.serviceName.localeCompare(b.serviceName))
         .map((row) => ({
           serviceName: row.serviceName,
           spanCount: 0,
@@ -258,7 +349,6 @@ const load = async () => {
       rows.value = names
         .map((n) => String(n || '').trim())
         .filter(Boolean)
-        .sort((a, b) => a.localeCompare(b))
         .map((serviceName) => ({
           serviceName,
           spanCount: 0,
@@ -288,11 +378,13 @@ watch(
 onMounted(() => {
   observationWindow.value = resolveWindow(route.query, 24)
   persistWindow(observationWindow.value)
+  sortKey.value = resolveSort(route.query)
+  persistSort(sortKey.value)
   const q = route.query
   const hasWindowInUrl =
     (typeof q.hours === 'string' && q.hours !== '') ||
     (typeof q.from === 'string' && q.from !== '' && typeof q.to === 'string' && q.to !== '')
-  if (!hasWindowInUrl) {
+  if (!hasWindowInUrl || typeof q.sort !== 'string') {
     syncQueryToRoute()
   }
   load()
@@ -300,6 +392,30 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.si-services__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}
+
+.si-services__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.si-services__sort-label {
+  font-size: 0.82rem;
+  color: var(--si-muted);
+  white-space: nowrap;
+}
+
+.si-services__sort-select {
+  width: 8.5rem;
+}
+
 .si-services__alert {
   margin-bottom: 0.75rem;
 }
