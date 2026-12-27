@@ -38,31 +38,45 @@
       </div>
       <div
         class="notification-list"
-        :class="{ 'is-loading': loading && notifications.length === 0 }"
+        :class="{ 'is-loading': loading && !loadedOnce }"
       >
-        <SiLoading v-if="loading && notifications.length === 0" compact text="加载中…" />
-        <SiEmpty v-else-if="notifications.length === 0" :icon="Bell">
-          <p>暂无需要关注的事项</p>
-        </SiEmpty>
-        <div
-          v-for="notification in notifications"
-          :key="notification.id"
-          class="notification-item"
-          :class="{ unread: !notification.read }"
-          @click="onItemClick(notification)"
-        >
-          <div class="notification-icon" :class="notification.type">
-            <el-icon :size="20"><component :is="notification.icon" /></el-icon>
-          </div>
-          <div class="notification-content">
-            <h6 class="notification-title">{{ notification.title }}</h6>
-            <p class="notification-message">{{ notification.message }}</p>
-            <span class="notification-time">{{ formatTime(notification.timestamp) }}</span>
-          </div>
-        </div>
+        <SiLoading v-if="loading && !loadedOnce" compact text="加载中…" />
+        <template v-else>
+          <section
+            v-for="group in groups"
+            :key="group.key"
+            class="notification-group"
+            :aria-label="group.label"
+          >
+            <h6 class="notification-group__title">{{ group.label }}</h6>
+            <div
+              v-if="group.item"
+              class="notification-item"
+              :class="{ unread: !group.item.read }"
+              @click="onItemClick(group.item)"
+            >
+              <div class="notification-icon" :class="group.item.type">
+                <el-icon :size="20"><component :is="group.item.icon" /></el-icon>
+              </div>
+              <div class="notification-content">
+                <h6 class="notification-title">{{ group.item.title }}</h6>
+                <p class="notification-message">{{ group.item.message }}</p>
+                <span class="notification-time">{{ formatTime(group.item.timestamp) }}</span>
+              </div>
+            </div>
+            <button
+              v-else
+              type="button"
+              class="notification-empty"
+              @click="goGroup(group)"
+            >
+              {{ group.emptyText }}
+            </button>
+          </section>
+        </template>
       </div>
       <div class="notification-footer">
-        完整告警规则（阈值/Webhook）将在后续版本提供；此处只反映已采集到的错误与上报成功率。
+        按告警、存储容量、服务沉默分开。没有新情况时，这里不会标成未读故障。
       </div>
     </div>
   </el-popover>
@@ -74,32 +88,74 @@ import { useRouter } from 'vue-router'
 import { Bell } from '@element-plus/icons-vue'
 import { ApiService } from '../services/ApiService'
 import { getUiToken } from '../services/AuthService'
-import SiEmpty from './SiEmpty.vue'
+import { capacityWarnMessage } from '../utils/timeRange'
 import SiLoading from './SiLoading.vue'
+
+type NoticeKind = 'alert' | 'capacity' | 'silence'
 
 interface Notification {
   id: string
+  kind: NoticeKind
   title: string
   message: string
   type: 'success' | 'warning' | 'error' | 'info'
   icon: string
   timestamp: number
   read: boolean
-  route?: string
+  route: string
 }
 
-const READ_KEY = 'si.notify.read.v1'
+interface NoticeGroup {
+  key: NoticeKind
+  label: string
+  emptyText: string
+  route: string
+  item: Notification | null
+}
+
+const READ_KEY = 'si.notify.read.v2'
 const POLL_MS = 60_000
+const ALERT_ROUTE = '/alerts?hours=24&service='
+const CAPACITY_ROUTE = '/settings?section=storage'
+const SILENCE_ROUTE = '/services?sort=silence'
 
 const router = useRouter()
 const showNotifications = ref(false)
 const notifications = ref<Notification[]>([])
 const loading = ref(false)
-const panelWidth = ref(350)
+const loadedOnce = ref(false)
+const panelWidth = ref(360)
 
 let pollTimer: number | null = null
 
 const unreadCount = computed(() => notifications.value.filter((n) => !n.read).length)
+
+const groups = computed<NoticeGroup[]>(() => {
+  const byKind = (kind: NoticeKind) => notifications.value.find((n) => n.kind === kind) || null
+  return [
+    {
+      key: 'alert',
+      label: '告警',
+      emptyText: '暂无新告警',
+      route: ALERT_ROUTE,
+      item: byKind('alert')
+    },
+    {
+      key: 'capacity',
+      label: '存储容量',
+      emptyText: '存储占用正常',
+      route: CAPACITY_ROUTE,
+      item: byKind('capacity')
+    },
+    {
+      key: 'silence',
+      label: '服务沉默',
+      emptyText: '没有沉默的服务',
+      route: SILENCE_ROUTE,
+      item: byKind('silence')
+    }
+  ]
+})
 
 const syncPanelWidth = () => {
   panelWidth.value = Math.min(350, Math.max(0, window.innerWidth - 16))
@@ -153,64 +209,99 @@ const markAllAsRead = () => {
 
 const onItemClick = (notification: Notification) => {
   markAsRead(notification.id)
-  if (notification.route) {
-    closeNotifications()
-    void router.push(notification.route)
-  }
+  closeNotifications()
+  void router.push(notification.route)
+}
+
+const goGroup = (group: NoticeGroup) => {
+  closeNotifications()
+  void router.push(group.route)
 }
 
 const formatTime = (timestamp: number) => new Date(timestamp).toLocaleString('zh-CN')
 
+const usagePercentOf = (stored: number, max: number, ratio: number) => {
+  if (Number.isFinite(ratio) && ratio >= 0) {
+    return Math.min(100, Math.round(ratio * 100))
+  }
+  if (max > 0) {
+    return Math.min(100, Math.round((stored / max) * 100))
+  }
+  return 0
+}
+
+const isAlertEvent = (event: string) => {
+  const value = String(event || '').toLowerCase()
+  return value === 'fire' || value === 'escalate'
+}
+
 /**
- * 仅根据 Server 真实统计生成条目；无数据则列表为空（不造假告警）。
+ * 只根据真实告警、容量和沉默生成条目；没有新情况就不造未读故障。
  */
-const buildFromStats = (stats: any, errorRows: any[]): Notification[] => {
+const buildNotices = (
+  alerts: Awaited<ReturnType<typeof ApiService.getAlertHistory>>,
+  storage: Awaited<ReturnType<typeof ApiService.getStorageSummary>>,
+  presence: Awaited<ReturnType<typeof ApiService.getServicePresence>>
+): Notification[] => {
   const now = Date.now()
   const items: Notification[] = []
-  const errorCount = Array.isArray(errorRows) ? errorRows.length : 0
-  const failedSpans = Number(stats?.totalFailedSpans ?? stats?.total_failed_spans ?? 0)
-  const receivedSpans = Number(stats?.totalReceivedSpans ?? stats?.total_received_spans ?? 0)
-  const successRate = Number(stats?.successRate ?? stats?.success_rate ?? 100)
 
-  if (errorCount > 0) {
-    const names = errorRows
-      .slice(0, 3)
-      .map((r) => r.serviceName || r.service_name || '?')
-      .filter(Boolean)
-    const more = errorCount > 3 ? ` 等 ${errorCount} 个` : ''
+  const firing = alerts.filter((row) => isAlertEvent(row.event))
+  if (firing.length > 0) {
+    const latest = firing[0]
+    const names = [...new Set(firing.map((row) => row.serviceName).filter(Boolean))]
+    const shown = names.slice(0, 3)
+    const more = names.length > 3 ? ` 等 ${names.length} 个服务` : ''
+    const latestAt = latest.atEpochMs > 0 ? latest.atEpochMs : now
     items.push({
-      id: 'fact-error-services',
-      title: '存在异常服务',
-      message: `${errorCount} 个服务在近 24h 有错误调用：${names.join('、')}${more}。点击查看错误分析。`,
+      id: `alert:${latest.id || latestAt}`,
+      kind: 'alert',
+      title: firing.some((row) => String(row.event).toLowerCase() === 'escalate')
+        ? '有告警升级'
+        : '有新的告警',
+      message: `近 24 小时有 ${firing.length} 条触发或升级：${shown.join('、')}${more}。点击查看告警历史。`,
       type: 'error',
-      icon: 'CircleCloseFilled',
-      timestamp: now,
+      icon: 'Bell',
+      timestamp: latestAt,
       read: false,
-      route: '/error-analysis'
+      route: ALERT_ROUTE
     })
   }
 
-  if (receivedSpans > 0 && successRate < 90) {
+  const percent = usagePercentOf(storage.stored, storage.max, storage.usageRatio)
+  const warn = capacityWarnMessage(percent)
+  if (warn) {
     items.push({
-      id: 'fact-collector-success-rate',
-      title: '上报成功率偏低',
-      message: `Collector 成功率约 ${successRate.toFixed(1)}%（接收 ${receivedSpans} 条 Span）。请检查 Agent 上报与 Server 日志。`,
-      type: 'warning',
-      icon: 'WarningFilled',
+      id: `capacity:${percent >= 95 ? 'danger' : 'warn'}`,
+      kind: 'capacity',
+      title: percent >= 95 ? '存储接近写满' : '存储占用偏高',
+      message: `${warn} 当前 ${storage.stored} / ${storage.max}（${percent}%）。点击打开存储设置。`,
+      type: percent >= 95 ? 'error' : 'warning',
+      icon: 'Coin',
       timestamp: now,
       read: false,
-      route: '/'
+      route: CAPACITY_ROUTE
     })
-  } else if (failedSpans > 0) {
+  }
+
+  const stale = presence
+    .filter((row) => String(row.presence || '').toLowerCase() === 'stale')
+    .map((row) => row.serviceName)
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b))
+  if (stale.length > 0) {
+    const shown = stale.slice(0, 3)
+    const more = stale.length > 3 ? ` 等 ${stale.length} 个` : ''
     items.push({
-      id: 'fact-collector-failed-spans',
-      title: '存在失败 Span',
-      message: `Collector 累计失败 Span：${failedSpans}。可在仪表盘查看 Collector 条与链路筛选。`,
+      id: `silence:${stale.join(',')}`,
+      kind: 'silence',
+      title: '有服务沉默',
+      message: `${stale.length} 个服务超过存活阈值没有上报：${shown.join('、')}${more}。点击按沉默优先查看服务列表。`,
       type: 'warning',
-      icon: 'WarningFilled',
+      icon: 'MuteNotification',
       timestamp: now,
       read: false,
-      route: '/traces'
+      route: SILENCE_ROUTE
     })
   }
 
@@ -221,24 +312,26 @@ const refreshFromServer = async () => {
   // 无会话时不打受保护接口，避免登录页或失效 token 场景刷出 401
   if (!getUiToken()) {
     notifications.value = []
+    loadedOnce.value = true
     return
   }
   loading.value = true
   try {
-    const [stats, errorRows] = await Promise.all([
-      ApiService.getCollectorStats(),
-      ApiService.getErrorAnalysis(24)
+    const [alerts, storage, presence] = await Promise.all([
+      ApiService.getAlertHistory({ limit: 50, hours: 24 }),
+      ApiService.getStorageSummary(),
+      ApiService.getServicePresence()
     ])
     const readIds = loadReadIds()
-    const next = buildFromStats(stats, errorRows).map((n) => ({
+    notifications.value = buildNotices(alerts, storage, presence).map((n) => ({
       ...n,
       read: readIds.has(n.id)
     }))
-    notifications.value = next
   } catch (e) {
     console.error('刷新状态摘要失败:', e)
   } finally {
     loading.value = false
+    loadedOnce.value = true
   }
 }
 
@@ -323,13 +416,47 @@ onUnmounted(() => {
 }
 
 .notification-list {
-  max-height: 280px;
+  max-height: 320px;
   overflow-y: auto;
   flex: 1;
 }
 
 .notification-list.is-loading {
   min-height: 140px;
+}
+
+.notification-group {
+  border-bottom: 1px solid var(--si-table-border);
+}
+
+.notification-group:last-child {
+  border-bottom: 0;
+}
+
+.notification-group__title {
+  margin: 0;
+  padding: 0.55rem 1rem 0.15rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--si-muted);
+}
+
+.notification-empty {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0.35rem 1rem 0.75rem;
+  border: 0;
+  background: transparent;
+  color: var(--si-muted);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.notification-empty:hover {
+  color: var(--si-brand);
 }
 
 .notification-item {
