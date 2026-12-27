@@ -2,7 +2,7 @@
   <div class="si-page fade-in si-services-page">
     <SiPageHeader title="服务" icon="Monitor">
       <template #description>
-        点进某个服务可查看 KPI、依赖、最近链路与 JVM 运行时曲线。
+        点进某个服务可查看 KPI、依赖、最近告警、最近链路与 JVM 运行时曲线。
       </template>
       <div class="si-services__toolbar">
         <SiFilterBar

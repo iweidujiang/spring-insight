@@ -18,7 +18,7 @@
           </span>
         </h2>
         <p class="si-svc-detail__lead">
-          KPI、依赖、最近链路与 JVM 运行时
+          KPI、依赖、最近告警、最近链路与 JVM 运行时
           <template v-if="summary?.presence === 'stale' && summary.quietMinutes != null">
             · 已 {{ Math.floor(summary.quietMinutes) }} 分钟无数据
           </template>
@@ -93,7 +93,32 @@
         <el-button type="primary" plain size="small" @click="goTraces()">全部链路</el-button>
         <el-button type="danger" plain size="small" @click="goTraces({ status: 'error' })">仅错误</el-button>
         <el-button size="small" @click="goTopology">打开拓扑</el-button>
+        <el-button size="small" @click="goAlerts">告警历史</el-button>
       </div>
+
+      <section class="si-svc-detail__alerts" aria-label="最近告警">
+        <div class="si-svc-detail__alerts-head">
+          <h3 class="si-svc-detail__alerts-title">最近告警</h3>
+          <el-button link type="primary" size="small" @click="goAlerts">查看全部</el-button>
+        </div>
+        <SiLoading v-if="alertsLoading" compact text="正在加载最近告警…" />
+        <div v-else-if="recentAlerts.length === 0" class="si-svc-detail__card-empty">
+          这个时间窗里没有这个服务的告警。开启告警并触发后，时间和状态会出现在这里。
+        </div>
+        <SiDataTable
+          v-else
+          class="si-svc-detail__table--sm"
+          :rows="recentAlerts"
+          :columns="alertColumns"
+          row-key="id"
+          clickable
+          @row-click="goAlerts"
+        >
+          <template #cell-event="{ row }">
+            <SiStatusBadge :tone="alertEventTone(row.event)">{{ alertEventLabel(row.event) }}</SiStatusBadge>
+          </template>
+        </SiDataTable>
+      </section>
 
       <section class="si-svc-detail__jvm" aria-label="JVM 指标">
         <div class="si-svc-detail__jvm-head">
@@ -270,6 +295,10 @@ const loadError = ref('')
 const deeplinkHint = ref('')
 const summary = ref<Awaited<ReturnType<typeof ApiService.getServiceSummary>> | null>(null)
 
+type AlertHistoryRow = Awaited<ReturnType<typeof ApiService.getAlertHistory>>[number]
+const alertsLoading = ref(false)
+const recentAlerts = ref<AlertHistoryRow[]>([])
+
 /** 有丢弃时才提示，避免无背压时打扰 */
 const dropPressureHint = computed(() => {
   const stats = summary.value?.dropStats
@@ -436,6 +465,86 @@ const recentColumns: SiColumn<RecentTraceRow>[] = [
 ]
 
 const recentRowKey = (row: RecentTraceRow, index: number) => row.traceId || index
+
+const alertEventLabel = (event: string) => {
+  switch (String(event || '').toLowerCase()) {
+    case 'fire':
+      return '触发'
+    case 'recover':
+      return '恢复'
+    case 'escalate':
+      return '升级'
+    case 'cooldown_end':
+      return '冷却结束'
+    default:
+      return event || '—'
+  }
+}
+
+const alertEventTone = (event: string): 'danger' | 'success' | 'warn' | 'neutral' => {
+  switch (String(event || '').toLowerCase()) {
+    case 'fire':
+      return 'danger'
+    case 'recover':
+      return 'success'
+    case 'escalate':
+      return 'warn'
+    default:
+      return 'neutral'
+  }
+}
+
+const alertMetricLabel = (metric: string) => {
+  switch (String(metric || '').trim().toLowerCase()) {
+    case 'error_rate':
+      return '错误率'
+    case 'error_count':
+      return '错误次数'
+    case 'latency_p95':
+      return 'p95 耗时'
+    case 'span_count':
+      return '请求量'
+    default:
+      return metric || '—'
+  }
+}
+
+const formatAlertWhen = (row: AlertHistoryRow) => {
+  if (row.atEpochMs > 0) {
+    try {
+      return new Date(row.atEpochMs).toLocaleString()
+    } catch {
+      /* fall through */
+    }
+  }
+  return row.at || '—'
+}
+
+const formatAlertValue = (row: AlertHistoryRow) => {
+  if (row.value == null) return '—'
+  const v = Number(row.value)
+  if (!Number.isFinite(v)) return '—'
+  return Number.isInteger(v) ? String(v) : v.toFixed(2)
+}
+
+const alertColumns: SiColumn<AlertHistoryRow>[] = [
+  {
+    key: 'event',
+    label: '状态',
+    value: (row) => alertEventLabel(row.event)
+  },
+  {
+    key: 'metric',
+    label: '指标',
+    value: (row) => alertMetricLabel(row.metric)
+  },
+  { key: 'value', label: '值', value: (row) => formatAlertValue(row) },
+  {
+    key: 'when',
+    label: '时间',
+    value: (row) => formatAlertWhen(row)
+  }
+]
 
 const onRecentClick = (row: RecentTraceRow) => {
   goTrace(String(row.traceId || ''))
@@ -648,6 +757,34 @@ const goTopology = () => {
   })
 }
 
+const goAlerts = () => {
+  persistService(serviceName.value)
+  router.push({
+    path: '/alerts',
+    query: mergeQuery(navWindowQuery(), { service: serviceName.value })
+  })
+}
+
+const loadAlerts = async () => {
+  const name = serviceName.value
+  if (!name) {
+    recentAlerts.value = []
+    return
+  }
+  alertsLoading.value = true
+  try {
+    recentAlerts.value = await ApiService.getAlertHistory({
+      limit: 8,
+      service: name,
+      window: observationWindow.value
+    })
+  } catch {
+    recentAlerts.value = []
+  } finally {
+    alertsLoading.value = false
+  }
+}
+
 const isDatastoreDep = (edge: { edgeKind?: string; targetNodeKind?: string; component?: string }) => {
   const kind = String(edge?.edgeKind || edge?.targetNodeKind || '').toLowerCase()
   return kind === 'datastore' || String(edge?.component || '').toUpperCase() === 'MONGODB'
@@ -686,6 +823,7 @@ const load = async () => {
   }
   persistService(name)
   loading.value = true
+  recentAlerts.value = []
   try {
     const data = await ApiService.getServiceSummary(name, observationWindow.value, 15, 10)
     summary.value = data
@@ -695,9 +833,10 @@ const load = async () => {
     if (!data.found) {
       deeplinkHint.value = `近 ${hours.value === 0 ? '全部' : hours.value + ' 小时'}窗口内未找到服务「${name}」的 Span；可扩大时间窗或从拓扑重新进入。`
     }
-    await loadJvm()
+    await Promise.all([loadJvm(), loadAlerts()])
   } catch {
     loadError.value = loadFailedMessage('服务详情')
+    recentAlerts.value = []
   } finally {
     loading.value = false
   }
@@ -786,6 +925,29 @@ onUnmounted(() => {
   align-items: center;
   gap: 0.5rem;
   flex: 0 0 auto;
+}
+
+.si-svc-detail__alerts {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem 1rem;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: var(--card-bg);
+}
+
+.si-svc-detail__alerts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.si-svc-detail__alerts-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--si-ink);
 }
 
 .si-svc-detail__jvm {
