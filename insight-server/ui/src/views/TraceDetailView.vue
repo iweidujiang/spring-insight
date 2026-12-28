@@ -142,14 +142,48 @@
             <div class="trace-stage__head">
               <h3 class="trace-stage__title">
                 <el-icon class="me-2"><Operation /></el-icon>调用时间线
-                <span v-if="criticalOnly" class="trace-stage__badge">仅关键路径 · {{ visibleRows.length }}/{{ timeline.rows.length }}</span>
+                <span v-if="spanFilterActive" class="trace-stage__badge">{{ spanFilterBadge }}</span>
               </h3>
               <span class="trace-waterfall-hint">
                 点击聚焦后 ↑↓ 选 Span · 橙边=关键路径 · 红条脉冲=异常 · JDBC 行可看 SQL 预览
               </span>
             </div>
 
+            <div class="trace-span-filter">
+              <el-input
+                v-model="opQuery"
+                size="small"
+                clearable
+                placeholder="按操作名过滤"
+                aria-label="按操作名过滤"
+                class="trace-span-filter__op"
+                @clear="onSpanFilterChange"
+              />
+              <el-button
+                size="small"
+                :type="errorsOnly ? 'danger' : 'default'"
+                :plain="!errorsOnly"
+                :disabled="timeline.errorCount === 0 && !errorsOnly"
+                :title="timeline.errorCount === 0 ? '这条 Trace 没有错误 Span' : '只显示错误 Span'"
+                @click="toggleErrorsOnly"
+              >
+                {{ errorsOnly ? '全部状态' : '只看错误' }}
+              </el-button>
+              <el-button
+                v-if="opQuery.trim() || errorsOnly"
+                size="small"
+                @click="clearSpanFilters"
+              >
+                清空过滤
+              </el-button>
+            </div>
+
+            <p v-if="visibleRows.length === 0" class="trace-waterfall-empty">
+              没有匹配的 Span。清空操作名或关掉「只看错误」后会恢复。
+            </p>
+
             <div
+              v-show="visibleRows.length > 0"
               class="trace-waterfall"
               ref="waterfallEl"
               tabindex="0"
@@ -435,6 +469,8 @@ const aiStatus = ref({
 })
 const waterfallEl = ref<HTMLElement | null>(null)
 const criticalOnly = ref(false)
+const opQuery = ref('')
+const errorsOnly = ref(false)
 let copyTimer: number | null = null
 
 const aiExplainTitle = computed(() => {
@@ -447,9 +483,33 @@ const aiExplainTitle = computed(() => {
 
 const timeline = computed(() => buildTraceTimeline(spans.value))
 
-const visibleRows = computed(() =>
-  filterWaterfallRows(timeline.value.rows, criticalOnly.value)
+const visibleRows = computed(() => {
+  let rows = filterWaterfallRows(timeline.value.rows, criticalOnly.value)
+  const q = opQuery.value.trim().toLowerCase()
+  if (q) {
+    rows = rows.filter((row) => {
+      const op = String(row.span.operationName || '').toLowerCase()
+      const label = formatWaterfallOpLabel(row.span).toLowerCase()
+      return op.includes(q) || label.includes(q)
+    })
+  }
+  if (errorsOnly.value) {
+    rows = rows.filter((row) => row.isError)
+  }
+  return rows
+})
+
+const spanFilterActive = computed(
+  () => criticalOnly.value || !!opQuery.value.trim() || errorsOnly.value
 )
+
+const spanFilterBadge = computed(() => {
+  const parts: string[] = []
+  if (criticalOnly.value) parts.push('仅关键路径')
+  if (opQuery.value.trim()) parts.push('操作名')
+  if (errorsOnly.value) parts.push('只看错误')
+  return `${parts.join(' · ')} · ${visibleRows.value.length}/${timeline.value.rows.length}`
+})
 
 const spanColumns: SiColumn<WaterfallRow>[] = [
   { key: 'service', label: '服务', value: (row) => row.span.serviceName },
@@ -706,6 +766,21 @@ const toggleCriticalOnly = () => {
   ensureSelectionVisible()
 }
 
+const onSpanFilterChange = () => {
+  ensureSelectionVisible()
+}
+
+const toggleErrorsOnly = () => {
+  errorsOnly.value = !errorsOnly.value
+  ensureSelectionVisible()
+}
+
+const clearSpanFilters = () => {
+  opQuery.value = ''
+  errorsOnly.value = false
+  ensureSelectionVisible()
+}
+
 const jumpVisible = (dir: 1 | -1) => {
   const rows = visibleRows.value.filter((r) => r.span.spanId)
   if (!rows.length) return
@@ -870,6 +945,8 @@ const load = async () => {
   traceId.value = id
   selectedSpanId.value = null
   criticalOnly.value = false
+  opQuery.value = ''
+  errorsOnly.value = false
   loadError.value = ''
   deeplinkHint.value = ''
   if (!id) {
@@ -1007,6 +1084,10 @@ const goBack = () => {
     })
   })
 }
+
+watch(opQuery, () => {
+  ensureSelectionVisible()
+})
 
 watch(() => route.params.traceId, () => {
   explainResult.value = null
@@ -1188,6 +1269,27 @@ onMounted(async () => {
 .trace-waterfall-hint {
   font-size: 0.72rem;
   color: var(--si-muted);
+}
+
+.trace-span-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.55rem;
+  margin: 0 0 0.65rem;
+}
+
+.trace-span-filter__op {
+  width: min(16rem, 100%);
+}
+
+.trace-waterfall-empty {
+  margin: 0 0 0.35rem;
+  padding: 0.7rem 0.75rem;
+  border-radius: 6px;
+  border: 1px dashed var(--si-table-border);
+  color: var(--si-muted);
+  font-size: 0.84rem;
 }
 
 .trace-stage__aside {
