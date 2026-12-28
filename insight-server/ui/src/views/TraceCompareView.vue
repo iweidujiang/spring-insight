@@ -105,6 +105,34 @@
         </el-button>
       </div>
 
+      <section class="si-compare__topdiff" aria-label="差得最多">
+        <div class="si-compare__topdiff-head">
+          <h3 class="si-compare__topdiff-title">差得最多</h3>
+          <span class="si-compare__diff-hint">耗时差最大的几段，不必先在整表里找</span>
+        </div>
+        <p v-if="topDiffs.length === 0" class="si-compare__topdiff-empty">{{ topDiffEmpty }}</p>
+        <ol v-else class="si-compare__topdiff-list">
+          <li
+            v-for="(row, index) in topDiffs"
+            :key="topDiffKey(row)"
+            class="si-compare__topdiff-item"
+            :class="alignRowClass(row)"
+          >
+            <span class="si-compare__topdiff-rank">{{ index + 1 }}</span>
+            <div class="si-compare__topdiff-label" :title="`${row.serviceName} ${row.operationName}`">
+              <span class="si-compare__topdiff-svc">{{ row.serviceName }}</span>
+              <span class="si-compare__topdiff-op">{{ row.operationName }}</span>
+            </div>
+            <span class="si-compare__topdiff-ms">
+              A {{ row.onlyRight ? '—' : formatDuration(row.leftMaxMs) }}
+              ·
+              B {{ row.onlyLeft ? '—' : formatDuration(row.rightMaxMs) }}
+            </span>
+            <span class="si-compare__topdiff-delta">{{ formatDelta(row.deltaMs, row) }}</span>
+          </li>
+        </ol>
+      </section>
+
       <el-card
         v-if="diffRows.length"
         class="si-compare__diff si-compare__align"
@@ -122,12 +150,15 @@
             v-for="(row, index) in diffRows"
             :key="diffRowKey(row, index)"
             class="si-align__row"
-            :class="alignRowClass(row)"
+            :class="[alignRowClass(row), isTopDiff(row) ? 'is-top' : '']"
             :style="alignHeatStyle(row)"
           >
             <div class="si-align__label" :title="`${row.serviceName} ${row.operationName}`">
               <span class="si-align__svc">{{ row.serviceName }}</span>
-              <span class="si-align__op">{{ row.operationName }}</span>
+              <span class="si-align__op">
+                {{ row.operationName }}
+                <el-tag v-if="isTopDiff(row)" type="warning" effect="plain" size="small" round class="ms-1">差得最多</el-tag>
+              </span>
             </div>
             <div class="si-align__tracks">
               <div class="si-align__track">
@@ -347,6 +378,18 @@ const allDiffRows = computed(() =>
 )
 const diffRows = computed(() => filterOpDiffByMinDelta(allDiffRows.value, effectiveMinDelta.value))
 const hiddenDiffCount = computed(() => Math.max(0, allDiffRows.value.length - diffRows.value.length))
+const TOP_DIFF_LIMIT = 3
+const topDiffKey = (row: OpDiffRow) => `${row.serviceName}\0${row.operationName}`
+const topDiffs = computed(() =>
+  diffRows.value.filter((row) => row.onlyLeft || row.onlyRight || Math.abs(row.deltaMs) > 0).slice(0, TOP_DIFF_LIMIT)
+)
+const topDiffKeys = computed(() => new Set(topDiffs.value.map(topDiffKey)))
+const isTopDiff = (row: OpDiffRow) => topDiffKeys.value.has(topDiffKey(row))
+const topDiffEmpty = computed(() => {
+  if (allDiffRows.value.length === 0) return '这两条 Trace 没有可对比的操作。'
+  if (diffRows.value.length === 0) return `没有耗时差达到 ${effectiveMinDelta.value} ms 的操作。`
+  return '这两条 Trace 的同名操作耗时没有差别。'
+})
 const diffEmptyText = computed(() => {
   if (allDiffRows.value.length === 0) return '无可对比操作'
   return `没有耗时差达到 ${effectiveMinDelta.value} ms 的操作`
@@ -736,6 +779,116 @@ onMounted(async () => {
 :deep(.si-compare__diff-fast) { background: var(--si-success-row-bg); }
 :deep(.si-compare__diff-muted) { opacity: 0.85; }
 :deep(.si-compare__delta) { font-weight: 600; }
+
+.si-compare__topdiff {
+  margin: 0 0 0.85rem;
+  padding: 0.75rem 0.9rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background: var(--card-bg);
+  box-shadow: var(--box-shadow);
+}
+
+.si-compare__topdiff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  margin-bottom: 0.55rem;
+}
+
+.si-compare__topdiff-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--si-ink);
+}
+
+.si-compare__topdiff-empty {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--si-muted);
+}
+
+.si-compare__topdiff-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.si-compare__topdiff-item {
+  display: grid;
+  grid-template-columns: 1.4rem minmax(0, 1fr) auto auto;
+  gap: 0.55rem;
+  align-items: center;
+  padding: 0.4rem 0.5rem;
+  border-radius: 6px;
+  background: var(--si-surface-2);
+}
+
+.si-compare__topdiff-item.is-slow {
+  background: var(--si-error-row-bg);
+}
+
+.si-compare__topdiff-item.is-fast {
+  background: var(--si-success-row-bg);
+}
+
+.si-compare__topdiff-rank {
+  font-family: var(--font-numeric);
+  font-weight: 800;
+  color: var(--si-ink);
+}
+
+.si-compare__topdiff-label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+}
+
+.si-compare__topdiff-svc {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--si-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-compare__topdiff-op {
+  font-size: 0.86rem;
+  color: var(--si-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-compare__topdiff-ms,
+.si-compare__topdiff-delta {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--si-ink-soft);
+  white-space: nowrap;
+}
+
+.si-compare__topdiff-item.is-slow .si-compare__topdiff-delta {
+  color: var(--si-chart-palette-7);
+}
+
+.si-compare__topdiff-item.is-fast .si-compare__topdiff-delta {
+  color: var(--si-chart-palette-2);
+}
+
+.si-align__row.is-top {
+  box-shadow: inset 3px 0 0 var(--si-chart-palette-7);
+}
 
 .si-compare__diff-tools {
   display: flex;
