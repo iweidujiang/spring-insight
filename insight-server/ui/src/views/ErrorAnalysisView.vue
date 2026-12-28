@@ -85,6 +85,14 @@
           </div>
         </section>
 
+        <section v-if="riseHighlight" class="si-err-rise" aria-label="升得最快的错误">
+          <div class="si-err-rise__copy">
+            <h3 class="si-err-rise__title">{{ riseHighlight.rising ? '升得最快' : '这个时间窗的错误' }}</h3>
+            <p class="si-err-rise__text">{{ riseText }}</p>
+          </div>
+          <el-button type="primary" plain size="small" @click="openRise">查看</el-button>
+        </section>
+
         <!-- 主舞台：错误服务列表（对齐链路「请求主舞台」） -->
         <section class="si-err-stage" aria-label="错误服务">
           <div class="si-err-stage__head">
@@ -266,6 +274,33 @@ const byException = ref<any[]>([])
 const byOther = ref<any[]>([])
 const totalErrorSpans = ref(0)
 const exporting = ref(false)
+
+type RiseKind = 'service' | 'exception'
+
+type RiseHighlight = {
+  kind: RiseKind
+  name: string
+  key: string
+  earlier: number
+  later: number
+  current: number
+  rising: boolean
+}
+
+const riseHighlight = ref<RiseHighlight | null>(null)
+
+const riseText = computed(() => {
+  const row = riseHighlight.value
+  if (!row) return ''
+  const what = row.kind === 'service' ? `服务 ${row.name}` : `异常类 ${row.name}`
+  if (row.rising) {
+    return `${what} 在后半段比前半段多 ${row.later - row.earlier} 次（${row.earlier} → ${row.later}）。`
+  }
+  if (row.earlier === 0 && row.later === 0) {
+    return `当前错误最多的是 ${what}，共 ${row.current} 次。`
+  }
+  return `后半段没有比前半段增加。当前错误最多的是 ${what}，共 ${row.current} 次。`
+})
 
 let errorRateChart: echarts.ECharts | null = null
 let errorPieChart: echarts.ECharts | null = null
@@ -515,6 +550,195 @@ const viewCategoryTraces = (key: string) => {
   })
 }
 
+const windowBounds = (window: ObservationWindow): { fromMs: number; toMs: number } | null => {
+  if (window.kind === 'absolute') {
+    return window.toMs > window.fromMs ? { fromMs: window.fromMs, toMs: window.toMs } : null
+  }
+  if (window.hours <= 0) return null
+  const toMs = Date.now()
+  return { fromMs: toMs - window.hours * 3_600_000, toMs }
+}
+
+const splitWindow = (window: ObservationWindow) => {
+  const bounds = windowBounds(window)
+  if (!bounds) return null
+  const mid = bounds.fromMs + Math.floor((bounds.toMs - bounds.fromMs) / 2)
+  if (mid <= bounds.fromMs || mid >= bounds.toMs) return null
+  return {
+    earlier: { kind: 'absolute', fromMs: bounds.fromMs, toMs: mid } as ObservationWindow,
+    later: { kind: 'absolute', fromMs: mid, toMs: bounds.toMs } as ObservationWindow
+  }
+}
+
+const countOf = (value: unknown) => {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+const pickRise = (
+  earlier: Awaited<ReturnType<typeof ApiService.getErrorBreakdown>>,
+  later: Awaited<ReturnType<typeof ApiService.getErrorBreakdown>>,
+  currentServices: Array<{ serviceName?: string; errorCalls?: number }>,
+  currentExceptions: Array<{ key?: string; label?: string; count?: number }>
+): RiseHighlight | null => {
+  const candidates: RiseHighlight[] = []
+  const earlierServices = new Map<string, number>()
+  for (const row of earlier.byService) {
+    const name = String(row.serviceName || '').trim()
+    if (name) earlierServices.set(name, countOf(row.errorCalls))
+  }
+  const laterServices = new Map<string, number>()
+  for (const row of later.byService) {
+    const name = String(row.serviceName || '').trim()
+    if (name) laterServices.set(name, countOf(row.errorCalls))
+  }
+  const serviceNames = new Set([...earlierServices.keys(), ...laterServices.keys()])
+  for (const name of serviceNames) {
+    const before = earlierServices.get(name) || 0
+    const after = laterServices.get(name) || 0
+    const current = countOf(currentServices.find((row) => row.serviceName === name)?.errorCalls)
+    candidates.push({
+      kind: 'service',
+      name,
+      key: name,
+      earlier: before,
+      later: after,
+      current,
+      rising: after > before
+    })
+  }
+
+  const earlierExceptions = new Map<string, number>()
+  for (const row of earlier.byException) {
+    const key = String(row.key || '').trim()
+    if (key) earlierExceptions.set(key, countOf(row.count))
+  }
+  const laterExceptions = new Map<string, { count: number; label: string }>()
+  for (const row of later.byException) {
+    const key = String(row.key || '').trim()
+    if (key) laterExceptions.set(key, { count: countOf(row.count), label: String(row.label || key) })
+  }
+  const exceptionKeys = new Set([...earlierExceptions.keys(), ...laterExceptions.keys()])
+  for (const key of exceptionKeys) {
+    const before = earlierExceptions.get(key) || 0
+    const after = laterExceptions.get(key)?.count || 0
+    const currentRow = currentExceptions.find((row) => String(row.key || '') === key)
+    candidates.push({
+      kind: 'exception',
+      name: laterExceptions.get(key)?.label || String(currentRow?.label || key),
+      key,
+      earlier: before,
+      later: after,
+      current: countOf(currentRow?.count),
+      rising: after > before
+    })
+  }
+
+  const rising = candidates.filter((row) => row.later > row.earlier)
+  if (rising.length > 0) {
+    rising.sort((a, b) => b.later - b.earlier - (a.later - a.earlier) || b.later - a.later || a.name.localeCompare(b.name))
+    return rising[0]
+  }
+
+  const currentTops: RiseHighlight[] = []
+  for (const row of currentServices) {
+    const name = String(row.serviceName || '').trim()
+    const current = countOf(row.errorCalls)
+    if (!name || current <= 0) continue
+    currentTops.push({
+      kind: 'service',
+      name,
+      key: name,
+      earlier: earlierServices.get(name) || 0,
+      later: laterServices.get(name) || 0,
+      current,
+      rising: false
+    })
+  }
+  for (const row of currentExceptions) {
+    const key = String(row.key || '').trim()
+    const current = countOf(row.count)
+    if (!key || current <= 0) continue
+    currentTops.push({
+      kind: 'exception',
+      name: String(row.label || key),
+      key,
+      earlier: earlierExceptions.get(key) || 0,
+      later: laterExceptions.get(key)?.count || 0,
+      current,
+      rising: false
+    })
+  }
+  if (currentTops.length === 0) return null
+  currentTops.sort((a, b) => b.current - a.current || a.name.localeCompare(b.name))
+  return currentTops[0]
+}
+
+const pickCurrentTop = (): RiseHighlight | null => {
+  const currentTops: RiseHighlight[] = []
+  for (const row of errorAnalysis.value) {
+    const name = String(row.serviceName || '').trim()
+    const current = countOf(row.errorCalls)
+    if (!name || current <= 0) continue
+    currentTops.push({
+      kind: 'service',
+      name,
+      key: name,
+      earlier: 0,
+      later: 0,
+      current,
+      rising: false
+    })
+  }
+  for (const row of byException.value) {
+    const key = String(row.key || '').trim()
+    const current = countOf(row.count)
+    if (!key || current <= 0) continue
+    currentTops.push({
+      kind: 'exception',
+      name: String(row.label || key),
+      key,
+      earlier: 0,
+      later: 0,
+      current,
+      rising: false
+    })
+  }
+  if (currentTops.length === 0) return null
+  currentTops.sort((a, b) => b.current - a.current || a.name.localeCompare(b.name))
+  return currentTops[0]
+}
+
+const loadRise = async () => {
+  riseHighlight.value = null
+  if (!hasErrors.value) return
+  const halves = splitWindow(observationWindow.value)
+  if (!halves) {
+    riseHighlight.value = pickCurrentTop()
+    return
+  }
+  try {
+    const env = resolveEnv(route.query)
+    const [earlier, later] = await Promise.all([
+      ApiService.getErrorBreakdown(halves.earlier, env),
+      ApiService.getErrorBreakdown(halves.later, env)
+    ])
+    riseHighlight.value = pickRise(earlier, later, errorAnalysis.value, byException.value)
+  } catch {
+    riseHighlight.value = null
+  }
+}
+
+const openRise = () => {
+  const row = riseHighlight.value
+  if (!row) return
+  if (row.kind === 'service') {
+    viewServiceDetails(row.name)
+    return
+  }
+  viewCategoryTraces(row.key)
+}
+
 const goErrorTraces = () => {
   router.push({
     path: '/traces',
@@ -582,6 +806,7 @@ const loadData = async () => {
     loading.value = true
     loadError.value = ''
     queryBudgetHint.value = ''
+    riseHighlight.value = null
     try {
       const capacity = await ApiService.getStorageCapacity()
       if (capacity?.queryOverBudget) {
@@ -599,8 +824,10 @@ const loadData = async () => {
     byException.value = breakdown.byException
     byOther.value = breakdown.byOther
     totalErrorSpans.value = breakdown.totalErrorSpans
+    await loadRise()
   } catch (error) {
     console.error('加载错误分析数据失败:', error)
+    riseHighlight.value = null
     if (isQueryTooLargeError(error)) {
       queryBudgetHint.value = queryTooLargeMessage(queryTooLargeDetail(error))
       loadError.value = ''
@@ -772,6 +999,36 @@ onUnmounted(() => {
 
 .si-err-strip__value.is-warn {
   color: #b45309;
+}
+
+.si-err-rise {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background: var(--card-bg);
+  box-shadow: inset 3px 0 0 var(--danger-color);
+}
+
+.si-err-rise__copy {
+  min-width: 0;
+}
+
+.si-err-rise__title {
+  margin: 0 0 0.2rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--si-ink);
+}
+
+.si-err-rise__text {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--si-ink-soft);
 }
 
 .si-err-stage,
