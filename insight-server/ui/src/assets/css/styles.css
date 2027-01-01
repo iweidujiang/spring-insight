@@ -58,6 +58,11 @@
   --si-type-title: clamp(1.15rem, 1.6vw, 1.35rem);
   --si-type-body: 0.95rem;
   --si-type-meta: 0.78rem;
+  --si-table-cell-pad-y: 0.35rem;
+  --si-table-cell-pad-x: 0.55rem;
+  --si-table-font: 0.85rem;
+  --si-table-head-font: 0.82rem;
+  --si-table-row-height: 44px;
   --si-nav-group: #94A3B8;
   --si-danger-zone: rgba(239, 68, 68, 0.05);
 
@@ -1056,6 +1061,34 @@ samp {
 
 .si-page__header .page-description {
   font-size: var(--si-type-meta);
+}
+
+/* ── 信息密度：紧凑 / 舒适 ── */
+html[data-density="comfortable"] {
+  --si-type-body: 1rem;
+  --si-type-meta: 0.84rem;
+  --si-table-cell-pad-y: 0.72rem;
+  --si-table-cell-pad-x: 0.75rem;
+  --si-table-font: 0.95rem;
+  --si-table-head-font: 0.9rem;
+  --si-table-row-height: 58px;
+}
+
+.si-data-table .el-table__header th.el-table__cell,
+.si-data-table .el-table__body td.el-table__cell,
+.si-vtable__table thead th,
+.si-vtable__table tbody td {
+  padding: var(--si-table-cell-pad-y) var(--si-table-cell-pad-x);
+  font-size: var(--si-table-font);
+}
+
+.si-data-table .el-table__header th.el-table__cell,
+.si-vtable__table thead th {
+  font-size: var(--si-table-head-font);
+}
+
+.si-data-table__truncate {
+  font-size: var(--si-table-font);
 }
 
 /* ── 主题切换按钮 ── */

@@ -55,6 +55,7 @@
             </el-select>
           </label>
           <ThemeToggle />
+          <DensityToggle />
           <NotificationComponent />
           <div v-if="showUserMenu" class="si-user">
             <el-dropdown trigger="click" @command="onUserCommand">
@@ -104,6 +105,7 @@ import { useRoute, useRouter } from 'vue-router'
 import InsightMark from './components/InsightMark.vue'
 import NotificationComponent from './components/NotificationComponent.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
+import DensityToggle from './components/DensityToggle.vue'
 import { fetchAuthStatus, getUiRole, getUiToken, getUiUsername, logout } from './services/AuthService'
 import { buildNavLocation, mergeQuery, persistEnv, resolveEnv } from './utils/insightQuery'
 import { ApiService } from './services/ApiService'

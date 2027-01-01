@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends object">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { SiColumn } from './siTable'
+import { useDensity } from '../composables/useDensity'
 
 type KeyedRow = T & { __siKey: string; __siIndex: number }
 
@@ -34,6 +35,9 @@ const emit = defineEmits<{
   rowClick: [row: T]
 }>()
 
+const { density } = useDensity()
+const tableSize = computed(() => (density.value === 'comfortable' ? 'default' : 'small'))
+
 const OVERSCAN = 8
 const scrollerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
@@ -58,7 +62,10 @@ const keyedRows = computed(() =>
   })
 )
 
-const rowHeight = computed(() => Math.max(28, Math.round(props.estimatedRowHeight || 44)))
+const rowHeight = computed(() => {
+  const base = Math.max(28, Math.round(props.estimatedRowHeight || 44))
+  return density.value === 'comfortable' ? Math.max(base + 14, 58) : base
+})
 
 const useVirtual = computed(() => props.virtual && keyedRows.value.length > 0)
 
@@ -281,7 +288,7 @@ onBeforeUnmount(() => {
       class="si-data-table"
       :data="keyedRows"
       row-key="__siKey"
-      size="small"
+      :size="tableSize"
       :stripe="stripe"
       :show-header="true"
       :empty-text="emptyText"
@@ -358,19 +365,20 @@ onBeforeUnmount(() => {
   background: var(--si-surface-2, #F8FAFC);
   font-weight: 600;
   text-align: left;
-  padding: 0.45rem 0.55rem;
+  padding: var(--si-table-cell-pad-y) var(--si-table-cell-pad-x);
   border-bottom: 1px solid var(--si-table-head-border);
   color: var(--si-ink-soft);
-  font-size: 0.82rem;
+  font-size: var(--si-table-head-font);
 }
 
 .si-vtable__table tbody td {
-  padding: 0.35rem 0.55rem;
+  padding: var(--si-table-cell-pad-y) var(--si-table-cell-pad-x);
   border-bottom: 1px solid var(--si-table-cell-border);
   vertical-align: middle;
   color: var(--si-ink);
   background: transparent;
   box-sizing: border-box;
+  font-size: var(--si-table-font);
 }
 
 .si-vtable__table tbody tr.is-striped > td {
@@ -442,7 +450,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.85rem;
+  font-size: var(--si-table-font);
 }
 
 .si-data-table :deep(.si-data-table__row--clickable),
