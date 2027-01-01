@@ -126,6 +126,12 @@
                 <span>箭头 = 调用方向</span>
                 <span>·</span>
                 <span>线上数字 = 调用次数</span>
+                <span>·</span>
+                <span class="si-topo-legend__width" aria-label="边粗细图例">
+                  <span class="si-topo-width si-topo-width--thin" aria-hidden="true"></span>
+                  <span class="si-topo-width si-topo-width--thick" aria-hidden="true"></span>
+                  线越粗调用越多
+                </span>
                 <template v-if="healthAvailable">
                   <span>·</span>
                   <span class="si-topo-legend__swatches" aria-label="健康分图例">
@@ -229,6 +235,7 @@
             <template v-if="selection.kind === 'node' && selection.service">
               <p class="si-topo-rail__kicker">{{ nodeKindLabel(selection.service) }}</p>
               <p class="si-topo-rail__name">{{ selection.service }}</p>
+              <p class="si-topo-rail__path-hint">图上只突出该服务和它的邻居，其余节点变淡。</p>
               <p
                 v-if="isDatastoreNode(selection.service) && datastoreCallerText(selection.service)"
                 class="si-topo-rail__path-hint"
@@ -382,7 +389,7 @@
             </template>
 
             <p v-else class="si-topo-rail__empty">
-              点击图上的节点或调用边，在此查看摘要并下钻；选中调用边会高亮相关上游路径。
+              点击图上的节点或调用边，在此查看摘要并下钻。选中服务后，无关节点会变淡；选中调用边会高亮相关上游路径。线越粗表示调用越多。
             </p>
           </div>
         </aside>
@@ -1380,6 +1387,27 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 0.35rem;
   align-items: center;
+}
+
+.si-topo-legend__width {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.si-topo-width {
+  display: inline-block;
+  width: 1.15rem;
+  border-radius: 999px;
+  background: var(--si-muted);
+}
+
+.si-topo-width--thin {
+  height: 2px;
+}
+
+.si-topo-width--thick {
+  height: 5px;
 }
 
 .si-topo-swatch {

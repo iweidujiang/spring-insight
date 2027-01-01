@@ -125,6 +125,21 @@ function pathNodeSet(highlight: TopologyHighlight): Set<string> {
   return new Set((highlight.pathNodes || []).filter(Boolean))
 }
 
+/** 选中服务及其直接邻居（含自己）。 */
+function neighborNodeSet(dependencies: ServiceDependency[], node: string | null | undefined): Set<string> {
+  const selected = String(node || '').trim()
+  const set = new Set<string>()
+  if (!selected) return set
+  set.add(selected)
+  for (const dep of dependencies) {
+    const source = String(dep.sourceService || '').trim()
+    const target = String(dep.targetService || '').trim()
+    if (source === selected && target) set.add(target)
+    if (target === selected && source) set.add(source)
+  }
+  return set
+}
+
 /** 服务健康分（与 /services/health 对齐） */
 export interface ServiceHealthInfo {
   service: string
@@ -237,6 +252,7 @@ export function buildTopologyOption(
 
   const pathEdges = pathEdgeSet(highlight)
   const pathNodes = pathNodeSet(highlight)
+  const neighborNodes = neighborNodeSet(dependencies, highlight.node)
   const hasPathHighlight = pathEdges.size > 0 || pathNodes.size > 0
   const hasSelectionHighlight = !!(highlight.edge || highlight.node || hasPathHighlight)
   const messagingNodes = new Set<string>()
@@ -273,6 +289,9 @@ export function buildTopologyOption(
       highlight.edge.target === dep.targetService
     const onUpstreamPath =
       !edgeHit && pathEdges.has(edgeKey(dep.sourceService, dep.targetService))
+    const onNeighborEdge =
+      !!highlight.node &&
+      (dep.sourceService === highlight.node || dep.targetService === highlight.node)
 
     // 连线颜色：消息边用独立色；服务边仍按耗时区分
     let edgeColor: any = darkTech ? 'rgba(56, 189, 248, 0.6)' : theme.muted
@@ -304,12 +323,14 @@ export function buildTopologyOption(
         ? 1
         : onUpstreamPath
           ? 0.88
-          : hasSelectionHighlight
-            ? 0.22
-            : (isEdgeError ? 1 : 0.9)
+          : onNeighborEdge
+            ? 0.95
+            : hasSelectionHighlight
+              ? 0.22
+              : (isEdgeError ? 1 : 0.9)
     }
 
-    if ((darkTech && !edgeHit && !onUpstreamPath) || ((messaging || datastore) && !edgeHit)) {
+    if ((darkTech && !edgeHit && !onUpstreamPath && !onNeighborEdge) || ((messaging || datastore) && !edgeHit)) {
       edgeLineStyle.type = 'dashed' as const
       edgeLineStyle.dashOffset = 0
       if (isEdgeError) {
@@ -339,7 +360,7 @@ export function buildTopologyOption(
         show: !compact || dependencies.length <= 12,
         formatter: opLabel ? `${opLabel} ${dep.callCount}` : `${dep.callCount}`,
         fontSize: compact ? 10 : 11,
-        color: edgeHit || onUpstreamPath
+        color: edgeHit || onUpstreamPath || onNeighborEdge
           ? theme.brand
           : messaging
             ? messagingEdgeColor
@@ -370,7 +391,8 @@ export function buildTopologyOption(
       !!highlight.edge &&
       (highlight.edge.source === name || highlight.edge.target === name)
     const onUpstreamNode = pathNodes.has(name)
-    const dimmed = hasSelectionHighlight && !nodeHit && !onSelectedEdge && !onUpstreamNode
+    const onNeighborNode = neighborNodes.has(name)
+    const dimmed = hasSelectionHighlight && !nodeHit && !onSelectedEdge && !onUpstreamNode && !onNeighborNode
     const messagingNode = messagingNodes.has(name)
     const datastoreNode = datastoreNodes.has(name)
     const kafkaNode = messagingComponentByNode.get(name) === 'KAFKA'
